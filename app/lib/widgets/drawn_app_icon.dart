@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-enum DrawnAppIconKind { projects, dashboard, activity, pending, assistant }
+enum DrawnAppIconKind { projects, dashboard, activity, pending, assistant, tasks }
 
 class DrawnAppIcon extends StatelessWidget {
   final DrawnAppIconKind kind;
@@ -49,7 +49,37 @@ class _DrawnAppIconPainter extends CustomPainter {
       case DrawnAppIconKind.assistant:
         _paintAssistant(canvas, size);
         return;
+      case DrawnAppIconKind.tasks:
+        _paintTasks(canvas, size);
+        return;
     }
+  }
+
+  void _paintTasks(Canvas canvas, Size size) {
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = size.width * 0.09
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final w = size.width;
+    final h = size.height;
+    final clipRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(w * 0.2, h * 0.2, w * 0.6, h * 0.68),
+      Radius.circular(w * 0.1),
+    );
+    canvas.drawRRect(clipRect, stroke);
+    final clipTop = RRect.fromRectAndRadius(
+      Rect.fromLTWH(w * 0.36, h * 0.12, w * 0.28, h * 0.14),
+      Radius.circular(w * 0.04),
+    );
+    canvas.drawRRect(clipTop, stroke);
+    final check = Path()
+      ..moveTo(w * 0.34, h * 0.48)
+      ..lineTo(w * 0.44, h * 0.58)
+      ..lineTo(w * 0.66, h * 0.38);
+    canvas.drawPath(check, stroke);
+    canvas.drawLine(Offset(w * 0.34, h * 0.72), Offset(w * 0.66, h * 0.72), stroke);
   }
 
   void _paintProjects(Canvas canvas, Size size) {

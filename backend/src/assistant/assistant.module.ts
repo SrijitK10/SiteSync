@@ -9,6 +9,8 @@ import { Contractor, ContractorSchema } from '../contractors/entities/contractor
 import { User, UserSchema } from '../users/entities/user.entity';
 import { TasksModule } from '../tasks/tasks.module';
 import { AttendanceModule } from '../attendance/attendance.module';
+import { MilestonesModule } from '../milestones/milestones.module';
+import { MaterialsModule } from '../materials/materials.module';
 
 @Module({
   imports: [
@@ -21,6 +23,8 @@ import { AttendanceModule } from '../attendance/attendance.module';
     ]),
     TasksModule,
     AttendanceModule,
+    MilestonesModule,
+    MaterialsModule,
   ],
   controllers: [AssistantController],
   providers: [AssistantService],

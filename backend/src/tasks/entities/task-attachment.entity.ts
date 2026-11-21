@@ -58,6 +58,34 @@ export class TaskAttachment {
   @Prop({ type: String, default: null, index: true })
   uploaded_by: string;
 
+  @Prop({
+    type: String,
+    enum: ['before', 'during', 'after', 'blocker', 'general'],
+    default: 'general',
+  })
+  stage: string;
+
+  @Prop({ type: String, required: false })
+  voice_note_url?: string;
+
+  @Prop({ type: [String], default: [] })
+  ai_tags: string[];
+
+  @Prop({ type: String, required: false })
+  ai_quality_notes?: string;
+
+  @Prop({ type: Number, required: false })
+  gps_lat?: number;
+
+  @Prop({ type: Number, required: false })
+  gps_lng?: number;
+
+  @Prop({ type: Boolean, default: false })
+  off_site_logged: boolean;
+
+  @Prop({ type: String, required: false, index: { unique: true, sparse: true } })
+  client_sync_id?: string;
+
   created_at: Date;
   updated_at: Date;
 

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { randomUUID } from 'crypto';
@@ -14,6 +14,8 @@ import { buildIdFilter, buildIdsFilter, toCleanObject, toCleanObjects } from '..
 
 @Injectable()
 export class TasksService {
+  private readonly logger = new Logger(TasksService.name);
+
   constructor(
     @InjectModel(Task.name)
     private tasksRepository: Model<TaskDocument>,
@@ -79,6 +81,9 @@ export class TasksService {
       if (t.project_id) projectIds.add(t.project_id);
       if (t.flat_id) flatIds.add(t.flat_id);
       if (t.assigned_to) userIds.add(t.assigned_to);
+      if (Array.isArray(t.assigned_user_ids)) {
+        t.assigned_user_ids.forEach((uid: string) => uid && userIds.add(uid));
+      }
       if (t.created_by) userIds.add(t.created_by);
       if (t.completed_by) userIds.add(t.completed_by);
     }
@@ -91,7 +96,7 @@ export class TasksService {
         ? this.flatsRepository.find(buildIdsFilter(Array.from(flatIds))).select('id flat_number is_completed').lean().exec()
         : [],
       userIds.size > 0
-        ? this.usersRepository.find(buildIdsFilter(Array.from(userIds))).select('id name phone role').lean().exec()
+        ? this.usersRepository.find(buildIdsFilter(Array.from(userIds))).select('id name phone email role').lean().exec()
         : [],
     ]);
 
@@ -120,7 +125,18 @@ export class TasksService {
       const cleanT = toCleanObject<any>(t);
       cleanT.project = projectMap.get(t.project_id) || (t.project_id ? { id: t.project_id, name: '' } : null);
       cleanT.flat = flatMap.get(t.flat_id) || (t.flat_id ? { id: t.flat_id, flat_number: '' } : null);
-      cleanT.assignee = userMap.get(t.assigned_to) || null;
+
+      const assignees: any[] = [];
+      if (Array.isArray(t.assigned_user_ids) && t.assigned_user_ids.length > 0) {
+        for (const uid of t.assigned_user_ids) {
+          const u = userMap.get(uid);
+          if (u) assignees.push(u);
+        }
+      }
+      const primaryAssignee = userMap.get(t.assigned_to) || (assignees.length > 0 ? assignees[0] : null);
+      cleanT.assignee = primaryAssignee;
+      cleanT.assignees = assignees.length > 0 ? assignees : (primaryAssignee ? [primaryAssignee] : []);
+
       cleanT.createdBy = userMap.get(t.created_by) || null;
       cleanT.completedBy = userMap.get(t.completed_by) || null;
       return cleanT;
@@ -128,10 +144,71 @@ export class TasksService {
   }
 
   async create(createTaskDto: any, userId?: string): Promise<Task> {
+    const syncId = createTaskDto.client_sync_id || createTaskDto.clientSyncId;
+    if (syncId) {
+      const existing = await this.tasksRepository.findOne({ client_sync_id: syncId }).exec();
+      if (existing) {
+        return (await this.populateTasks([toCleanObject<Task>(existing)]))[0];
+      }
+    }
+
     const taskId = randomUUID();
     const projectId = createTaskDto.projectId || createTaskDto.project?.id;
     const flatId = createTaskDto.flatId || createTaskDto.flat?.id || null;
-    const assignedTo = createTaskDto.userId || createTaskDto.assignedTo || createTaskDto.assignee?.id || null;
+
+    // Resolve assigned user(s)
+    let assignedUserIds: string[] = [];
+    if (Array.isArray(createTaskDto.assignedUserIds)) {
+      assignedUserIds = createTaskDto.assignedUserIds.map((u: any) => typeof u === 'string' ? u : u?.id).filter(Boolean);
+    } else if (Array.isArray(createTaskDto.assigned_user_ids)) {
+      assignedUserIds = createTaskDto.assigned_user_ids.map((u: any) => typeof u === 'string' ? u : u?.id).filter(Boolean);
+    } else if (Array.isArray(createTaskDto.assignedUsers)) {
+      assignedUserIds = createTaskDto.assignedUsers.map((u: any) => typeof u === 'string' ? u : u?.id).filter(Boolean);
+    }
+
+    let assignedTo = createTaskDto.userId || createTaskDto.assignedTo || createTaskDto.assigned_to || createTaskDto.assignee?.id || null;
+    if (assignedTo && !assignedUserIds.includes(assignedTo)) {
+      assignedUserIds.push(assignedTo);
+    }
+    if (!assignedTo && assignedUserIds.length > 0) {
+      assignedTo = assignedUserIds[0];
+    }
+    assignedUserIds = Array.from(new Set(assignedUserIds));
+
+    const milestoneId = createTaskDto.milestoneId || createTaskDto.milestone_id || null;
+    const milestoneName = createTaskDto.milestoneName || createTaskDto.milestone_name || null;
+    const areaType = createTaskDto.areaType || createTaskDto.area_type || (flatId ? 'flat' : 'project');
+    const areaName = createTaskDto.areaName || createTaskDto.area_name || null;
+
+    // Normalize subtasks
+    const rawSubtasks = Array.isArray(createTaskDto.subtasks) ? createTaskDto.subtasks : [];
+    const subtasks = rawSubtasks.map((st: any, idx: number) => ({
+      id: st.id || randomUUID(),
+      title: typeof st === 'string' ? st : (st.title || ''),
+      status: st.status || TaskStatus.TODO,
+      order: st.order !== undefined ? st.order : idx + 1,
+      completed_by: st.completed_by || null,
+      completed_at: st.completed_at ? new Date(st.completed_at) : null,
+    }));
+
+    // Normalize initial notes
+    const rawNotes = Array.isArray(createTaskDto.notes) ? createTaskDto.notes : [];
+    const notes = rawNotes.map((n: any) => ({
+      id: n.id || randomUUID(),
+      author_id: n.author_id || userId || 'system',
+      author_name: n.author_name || 'Site User',
+      author_role: n.author_role || 'site_manager',
+      content: n.content || '',
+      created_at: n.created_at ? new Date(n.created_at) : new Date(),
+      needs_follow_up: !!n.needs_follow_up,
+      follow_up_status: n.follow_up_status || (n.needs_follow_up ? 'pending' : 'resolved'),
+      followed_up_by: n.followed_up_by || null,
+      followed_up_name: n.followed_up_name || null,
+      followed_up_at: n.followed_up_at ? new Date(n.followed_up_at) : null,
+      follow_up_note: n.follow_up_note || null,
+    }));
+
+    const needsFollowUp = notes.some((n: any) => n.follow_up_status === 'pending');
 
     const task = new this.tasksRepository({
       id: taskId,
@@ -142,9 +219,25 @@ export class TasksService {
       project_id: projectId,
       flat_id: flatId,
       assigned_to: assignedTo,
+      assigned_user_ids: assignedUserIds,
       created_by: userId || null,
       completed_by: null,
       completed_at: null,
+      milestone_id: milestoneId,
+      milestone_name: milestoneName,
+      priority: createTaskDto.priority || 'medium',
+      area_type: areaType,
+      area_name: areaName,
+      subtasks,
+      notes,
+      needs_follow_up: needsFollowUp,
+      prerequisite_task_id: createTaskDto.prerequisite_task_id || createTaskDto.prerequisiteTaskId || null,
+      progress_pct: createTaskDto.progress_pct !== undefined ? Number(createTaskDto.progress_pct) : 0,
+      target_qty: createTaskDto.target_qty !== undefined ? Number(createTaskDto.target_qty) : undefined,
+      completed_qty: createTaskDto.completed_qty !== undefined ? Number(createTaskDto.completed_qty) : 0,
+      unit: createTaskDto.unit || undefined,
+      blocker_category: createTaskDto.blocker_category || undefined,
+      client_sync_id: syncId || undefined,
       title_translations: {},
       description_translations: {},
     });
@@ -155,11 +248,11 @@ export class TasksService {
     // Asynchronously update translations
     this.translateTaskAndSave(taskId, createTaskDto.title, createTaskDto.description);
 
-    // Fire and forget notification
+    // Fire and forget notifications
     if (userId) {
       this.notificationsService.sendNotification(
         'New Task Created',
-        `${result.title || 'A new task'} has been assigned.`,
+        `${result.title || 'A new task'} has been created.`,
         ['super_admin', 'admin', 'site_manager', 'viewer'],
         userId,
         { route: `/projects/${projectId || ''}` },
@@ -170,11 +263,35 @@ export class TasksService {
     return (await this.populateTasks([result]))[0];
   }
 
-  async findAllByProject(projectId: string, range?: string, startDate?: string, endDate?: string, flatId?: string): Promise<Task[]> {
+  async findAllByProject(
+    projectId: string,
+    range?: string,
+    startDate?: string,
+    endDate?: string,
+    flatId?: string,
+    milestoneId?: string,
+    needsFollowUp?: string,
+    assignedTo?: string,
+  ): Promise<Task[]> {
     const filter: any = { project_id: projectId };
 
     if (flatId) {
       filter.flat_id = flatId;
+    }
+
+    if (milestoneId) {
+      filter.milestone_id = milestoneId;
+    }
+
+    if (needsFollowUp === 'true') {
+      filter.needs_follow_up = true;
+    }
+
+    if (assignedTo) {
+      filter.$or = [
+        { assigned_to: assignedTo },
+        { assigned_user_ids: assignedTo },
+      ];
     }
 
     if (range && range !== 'all') {
@@ -194,6 +311,33 @@ export class TasksService {
     }
 
     const tasks = await this.tasksRepository.find(filter).sort({ created_at: -1 }).lean().exec();
+    return this.populateTasks(tasks);
+  }
+
+  async findMyAssigned(userId: string, status?: string, projectId?: string): Promise<Task[]> {
+    if (!userId) return [];
+
+    const filter: any = {
+      $or: [
+        { assigned_to: userId },
+        { assigned_user_ids: userId },
+      ],
+    };
+
+    if (status && status !== 'all') {
+      filter.status = status;
+    }
+
+    if (projectId && projectId !== 'all') {
+      filter.project_id = projectId;
+    }
+
+    const tasks = await this.tasksRepository
+      .find(filter)
+      .sort({ due_date: 1, created_at: -1 })
+      .lean()
+      .exec();
+
     return this.populateTasks(tasks);
   }
 
@@ -227,7 +371,19 @@ export class TasksService {
     return populated;
   }
 
-  async update(id: string, updateTaskDto: any, userId?: string): Promise<Task> {
+  async update(id: string, updateTaskDto: any, userId?: string, userRole?: string): Promise<Task> {
+    const existing = await this.tasksRepository.findOne(buildIdFilter(id)).lean().exec();
+    if (!existing) throw new NotFoundException('Task not found');
+
+    if (userRole === 'viewer') {
+      const isAssigned =
+        (userId && existing.assigned_to === userId) ||
+        (userId && Array.isArray(existing.assigned_user_ids) && existing.assigned_user_ids.includes(userId));
+      if (!isAssigned) {
+        throw new ForbiddenException('You can only update tasks assigned to you');
+      }
+    }
+
     const updateFields: any = { ...updateTaskDto };
 
     if (updateTaskDto.projectId) {
@@ -238,18 +394,76 @@ export class TasksService {
       updateFields.flat_id = updateTaskDto.flatId;
       delete updateFields.flatId;
     }
-    if (updateTaskDto.userId !== undefined) {
-      updateFields.assigned_to = updateTaskDto.userId;
+    if (updateTaskDto.assignedUserIds !== undefined || updateTaskDto.assigned_user_ids !== undefined) {
+      const raw = updateTaskDto.assignedUserIds ?? updateTaskDto.assigned_user_ids;
+      const ids = Array.isArray(raw)
+        ? Array.from(new Set(raw.map((u: any) => typeof u === 'string' ? u : u?.id).filter(Boolean)))
+        : [];
+      updateFields.assigned_user_ids = ids;
+      if (ids.length > 0 && !updateFields.assigned_to) {
+        updateFields.assigned_to = ids[0];
+      } else if (ids.length === 0) {
+        updateFields.assigned_to = null;
+      }
+      delete updateFields.assignedUserIds;
+      delete updateFields.assigned_user_ids;
+    } else if (updateTaskDto.userId !== undefined || updateTaskDto.assignedTo !== undefined) {
+      const target = updateTaskDto.userId ?? updateTaskDto.assignedTo;
+      updateFields.assigned_to = target || null;
+      updateFields.assigned_user_ids = target ? [target] : [];
       delete updateFields.userId;
+      delete updateFields.assignedTo;
+    }
+    if (updateTaskDto.milestoneId !== undefined) {
+      updateFields.milestone_id = updateTaskDto.milestoneId;
+      delete updateFields.milestoneId;
+    }
+    if (updateTaskDto.milestoneName !== undefined) {
+      updateFields.milestone_name = updateTaskDto.milestoneName;
+      delete updateFields.milestoneName;
+    }
+    if (updateTaskDto.dueDate !== undefined) {
+      updateFields.due_date = updateTaskDto.dueDate ? new Date(updateTaskDto.dueDate) : null;
+      delete updateFields.dueDate;
+    }
+
+    // Support thumb progress slider / stepper
+    if (updateTaskDto.progress_pct !== undefined) {
+      const pct = Math.max(0, Math.min(100, Number(updateTaskDto.progress_pct)));
+      updateFields.progress_pct = pct;
+      if (pct === 100 && updateTaskDto.status === undefined) {
+        updateFields.status = TaskStatus.COMPLETED;
+      } else if (pct < 100 && existing.status === TaskStatus.COMPLETED && updateTaskDto.status === undefined) {
+        updateFields.status = TaskStatus.IN_PROGRESS;
+      }
+    }
+    if (updateTaskDto.target_qty !== undefined) {
+      updateFields.target_qty = Number(updateTaskDto.target_qty);
+    }
+    if (updateTaskDto.completed_qty !== undefined) {
+      updateFields.completed_qty = Number(updateTaskDto.completed_qty);
+    }
+    if (updateTaskDto.unit !== undefined) {
+      updateFields.unit = updateTaskDto.unit;
+    }
+    if (updateTaskDto.prerequisite_task_id !== undefined || updateTaskDto.prerequisiteTaskId !== undefined) {
+      updateFields.prerequisite_task_id = updateTaskDto.prerequisite_task_id ?? updateTaskDto.prerequisiteTaskId;
+      delete updateFields.prerequisiteTaskId;
+    }
+    if (updateTaskDto.blocker_category !== undefined) {
+      updateFields.blocker_category = updateTaskDto.blocker_category;
     }
 
     // Natively intercept completion bounds locking the Time securely
-    if (updateTaskDto.status === 'completed') {
+    if (updateFields.status === 'completed' || updateTaskDto.status === 'completed') {
       updateFields.completed_at = new Date();
       if (userId) {
         updateFields.completed_by = userId;
       }
-    } else if (updateTaskDto.status === 'todo' || updateTaskDto.status === 'in_progress') {
+    } else if (
+      (updateFields.status === 'todo' || updateFields.status === 'in_progress') ||
+      (updateTaskDto.status === 'todo' || updateTaskDto.status === 'in_progress')
+    ) {
       updateFields.completed_at = null;
       updateFields.completed_by = null;
     }
@@ -288,6 +502,22 @@ export class TasksService {
         userId,
         { route: `/projects/${populated.project_id || ''}` },
         populated.project_id,
+      );
+    }
+
+    // Structured Blocker Push Alert
+    const hasBlocker =
+      (updateTaskDto.blocker_category || existing.blocker_category) &&
+      (updateTaskDto.needs_follow_up === true || (existing.needs_follow_up && updateTaskDto.blocker_category));
+    if (hasBlocker && userId) {
+      const cat = (updateTaskDto.blocker_category || existing.blocker_category || 'blocker').toUpperCase();
+      this.notificationsService.sendNotification(
+        `🚨 Site Blocker Alert: ${populated.title || existing.title}`,
+        `[${cat}] A blocker was reported on site for task "${populated.title || existing.title}".`,
+        ['super_admin', 'admin'],
+        userId,
+        { route: `/projects/${populated.project_id || existing.project_id}`, taskId: id },
+        populated.project_id || existing.project_id,
       );
     }
 
@@ -332,25 +562,263 @@ export class TasksService {
     if (!result) throw new NotFoundException('Task not found');
   }
 
+  // ── Subtasks Management ──
+
+  async addSubtask(taskId: string, title: string, userId?: string): Promise<Task> {
+    const task = await this.tasksRepository.findOne(buildIdFilter(taskId));
+    if (!task) throw new NotFoundException('Task not found');
+
+    const newSubtask = {
+      id: randomUUID(),
+      title: (title || '').trim(),
+      status: TaskStatus.TODO,
+      order: (task.subtasks?.length || 0) + 1,
+      completed_by: null,
+      completed_at: null,
+    };
+
+    task.subtasks = [...(task.subtasks || []), newSubtask];
+    const saved = await task.save();
+    const [populated] = await this.populateTasks([saved.toObject()]);
+    return populated;
+  }
+
+  async updateSubtask(taskId: string, subtaskId: string, updates: any, userId?: string, userRole?: string): Promise<Task> {
+    const task = await this.tasksRepository.findOne(buildIdFilter(taskId));
+    if (!task) throw new NotFoundException('Task not found');
+
+    if (userRole === 'viewer') {
+      const isAssigned =
+        (userId && task.assigned_to === userId) ||
+        (userId && Array.isArray(task.assigned_user_ids) && task.assigned_user_ids.includes(userId));
+      if (!isAssigned) {
+        throw new ForbiddenException('You can only update subtasks for tasks assigned to you');
+      }
+    }
+
+    const subtasks = [...(task.subtasks || [])];
+    const index = subtasks.findIndex((st: any) => st.id === subtaskId);
+    if (index === -1) throw new NotFoundException('Subtask not found');
+
+    const current = subtasks[index];
+    const newStatus = updates.status !== undefined ? updates.status : current.status;
+    const isNowCompleted = newStatus === TaskStatus.COMPLETED || newStatus === 'completed';
+
+    subtasks[index] = {
+      ...current,
+      ...(updates.title !== undefined ? { title: updates.title } : {}),
+      status: newStatus,
+      completed_by: isNowCompleted ? (userId || current.completed_by || null) : null,
+      completed_at: isNowCompleted ? (current.completed_at || new Date()) : null,
+    };
+
+    task.subtasks = subtasks;
+    const saved = await task.save();
+    const [populated] = await this.populateTasks([saved.toObject()]);
+    return populated;
+  }
+
+  async removeSubtask(taskId: string, subtaskId: string): Promise<Task> {
+    const task = await this.tasksRepository.findOne(buildIdFilter(taskId));
+    if (!task) throw new NotFoundException('Task not found');
+
+    task.subtasks = (task.subtasks || []).filter((st: any) => st.id !== subtaskId);
+    const saved = await task.save();
+    const [populated] = await this.populateTasks([saved.toObject()]);
+    return populated;
+  }
+
+  // ── Structured Notes & Follow-up Lifecycle ──
+
+  async addNote(
+    taskId: string,
+    data: { content: string; needs_follow_up?: boolean; blocker_category?: string },
+    user: { id: string; name?: string; role?: string },
+  ): Promise<Task> {
+    const task = await this.tasksRepository.findOne(buildIdFilter(taskId));
+    if (!task) throw new NotFoundException('Task not found');
+
+    const needsFollowUp = !!data.needs_follow_up;
+    if (data.blocker_category) {
+      task.blocker_category = data.blocker_category;
+    }
+
+    const newNote: any = {
+      id: randomUUID(),
+      author_id: user.id,
+      author_name: user.name || 'Site User',
+      author_role: user.role || 'site_manager',
+      content: (data.content || '').trim(),
+      created_at: new Date(),
+      needs_follow_up: needsFollowUp,
+      follow_up_status: (needsFollowUp ? 'pending' : 'resolved') as 'pending' | 'followed_up' | 'resolved',
+      followed_up_by: null,
+      followed_up_name: null,
+      followed_up_at: null,
+      follow_up_note: null,
+    };
+
+    const notes = [newNote, ...(task.notes || [])];
+    task.notes = notes;
+    task.needs_follow_up = notes.some((n: any) => n.follow_up_status === 'pending');
+
+    const saved = await task.save();
+    const [populated] = await this.populateTasks([saved.toObject()]);
+
+    if (needsFollowUp && (data.blocker_category || task.blocker_category)) {
+      const cat = (data.blocker_category || task.blocker_category || 'blocker').toUpperCase();
+      this.notificationsService.sendNotification(
+        `🚨 Site Blocker Alert: ${task.title}`,
+        `[${cat}] ${(data.content || '').trim() || 'Immediate blocker reported on site.'}`,
+        ['super_admin', 'admin'],
+        user.id,
+        { route: `/projects/${task.project_id}`, taskId: task.id },
+        task.project_id,
+      );
+    }
+
+    return populated;
+  }
+
+  async resolveNote(
+    taskId: string,
+    noteId: string,
+    data: { follow_up_note?: string },
+    user: { id: string; name?: string },
+  ): Promise<Task> {
+    const task = await this.tasksRepository.findOne(buildIdFilter(taskId));
+    if (!task) throw new NotFoundException('Task not found');
+
+    const notes = [...(task.notes || [])];
+    const index = notes.findIndex((n: any) => n.id === noteId);
+    if (index === -1) throw new NotFoundException('Note not found');
+
+    notes[index] = {
+      ...notes[index],
+      follow_up_status: 'resolved',
+      followed_up_by: user.id,
+      followed_up_name: user.name || 'Site Staff',
+      followed_up_at: new Date(),
+      follow_up_note: data.follow_up_note || 'Resolved',
+    };
+
+    task.notes = notes;
+    task.needs_follow_up = notes.some((n: any) => n.follow_up_status === 'pending');
+
+    const saved = await task.save();
+    const [populated] = await this.populateTasks([saved.toObject()]);
+    return populated;
+  }
+
+  async batchCreateTasks(tasksDto: any[], userId?: string): Promise<Task[]> {
+    if (!tasksDto || !tasksDto.length) return [];
+
+    const newDocs: any[] = [];
+    for (const item of tasksDto) {
+      const taskId = randomUUID();
+      const rawSubtasks = Array.isArray(item.subtasks) ? item.subtasks : [];
+      const subtasks = rawSubtasks.map((st: any, idx: number) => ({
+        id: st.id || randomUUID(),
+        title: typeof st === 'string' ? st : (st.title || ''),
+        status: st.status || TaskStatus.TODO,
+        order: st.order !== undefined ? st.order : idx + 1,
+        completed_by: null,
+        completed_at: null,
+      }));
+
+      newDocs.push({
+        id: taskId,
+        title: item.title,
+        description: item.description || null,
+        status: item.status || TaskStatus.TODO,
+        due_date: item.dueDate || item.due_date || null,
+        project_id: item.projectId || item.project_id,
+        flat_id: item.flatId || item.flat_id || null,
+        assigned_to: item.assignedTo || item.assigned_to || null,
+        created_by: userId || null,
+        completed_by: null,
+        completed_at: null,
+        milestone_id: item.milestoneId || item.milestone_id || null,
+        milestone_name: item.milestoneName || item.milestone_name || null,
+        priority: item.priority || 'medium',
+        area_type: item.areaType || item.area_type || (item.flatId ? 'flat' : 'project'),
+        area_name: item.areaName || item.area_name || null,
+        subtasks,
+        notes: [],
+        needs_follow_up: false,
+        title_translations: {},
+        description_translations: {},
+      });
+    }
+
+    const inserted = await this.tasksRepository.insertMany(newDocs);
+    return this.populateTasks(inserted);
+  }
+
   // ── Task Attachments ──
 
-  async addAttachment(taskId: string, data: any, userId?: string): Promise<TaskAttachment> {
+  async addAttachment(
+    taskId: string,
+    data: any,
+    userId?: string,
+    userRole?: string,
+  ): Promise<TaskAttachment> {
     const task = await this.tasksRepository.findOne(buildIdFilter(taskId)).lean().exec();
     if (!task) throw new NotFoundException('Task not found');
+
+    const syncId = data.client_sync_id || data.clientSyncId;
+    if (syncId) {
+      const existing = await this.attachmentsRepository.findOne({ client_sync_id: syncId }).exec();
+      if (existing) {
+        return toCleanObject<TaskAttachment>(existing);
+      }
+    }
+
+    const fileType = data.fileType || data.file_type || 'document';
+
+    // Enforce daily_media_limit for site_manager role if image
+    if (userRole === 'site_manager' && fileType === 'image') {
+      const project = await this.projectsRepository.findOne(buildIdFilter(task.project_id)).exec();
+      const limit = project?.daily_media_limit ?? 5;
+      if (limit > 0) {
+        const startOfDay = new Date();
+        startOfDay.setHours(0, 0, 0, 0);
+        const todayCount = await this.attachmentsRepository.countDocuments({
+          file_type: 'image',
+          task_id: taskId,
+          created_at: { $gte: startOfDay },
+        }).exec();
+
+        if (todayCount >= limit) {
+          throw new ForbiddenException({
+            code: 'DAILY_MEDIA_LIMIT_EXCEEDED',
+            message: `Daily media upload limit of ${limit} photos reached for today on this site.`,
+          });
+        }
+      }
+    }
 
     const attachmentId = randomUUID();
     const attachment = new this.attachmentsRepository({
       id: attachmentId,
       url: data.url,
-      storage_provider: data.storageProvider || 'external',
-      display_name: data.displayName || data.originalName,
-      original_name: data.originalName,
-      file_type: data.fileType || 'document',
-      mime_type: data.mimeType || null,
-      file_size: data.fileSize || null,
+      storage_provider: data.storageProvider || data.storage_provider || 'external',
+      display_name: data.displayName || data.display_name || data.originalName || data.original_name || 'attachment',
+      original_name: data.originalName || data.original_name || 'attachment',
+      file_type: fileType,
+      mime_type: data.mimeType || data.mime_type || null,
+      file_size: data.fileSize || data.file_size || null,
       file_data: null,
       task_id: taskId,
       uploaded_by: userId || null,
+      stage: data.stage || 'general',
+      voice_note_url: data.voiceNoteUrl || data.voice_note_url || null,
+      ai_tags: data.aiTags || data.ai_tags || [],
+      ai_quality_notes: data.aiQualityNotes || data.ai_quality_notes || null,
+      gps_lat: data.gpsLat || data.gps_lat || null,
+      gps_lng: data.gpsLng || data.gps_lng || null,
+      off_site_logged: !!(data.offSiteLogged || data.off_site_logged),
+      client_sync_id: syncId || null,
     });
 
     const saved = await attachment.save();
@@ -362,11 +830,45 @@ export class TasksService {
     file: any,
     displayName?: string,
     userId?: string,
+    userRole?: string,
+    stage?: string,
+    clientSyncId?: string,
   ): Promise<TaskAttachment> {
     const task = await this.tasksRepository.findOne(buildIdFilter(taskId)).lean().exec();
     if (!task) throw new NotFoundException('Task not found');
     if (!file?.buffer?.length) {
       throw new NotFoundException('Attachment file is missing');
+    }
+
+    if (clientSyncId) {
+      const existing = await this.attachmentsRepository.findOne({ client_sync_id: clientSyncId }).exec();
+      if (existing) {
+        return toCleanObject<TaskAttachment>(existing);
+      }
+    }
+
+    const fileType = this.classifyAttachmentType(file.originalname, file.mimetype);
+
+    // Enforce daily_media_limit for site_manager role if image
+    if (userRole === 'site_manager' && fileType === 'image') {
+      const project = await this.projectsRepository.findOne(buildIdFilter(task.project_id)).exec();
+      const limit = project?.daily_media_limit ?? 5;
+      if (limit > 0) {
+        const startOfDay = new Date();
+        startOfDay.setHours(0, 0, 0, 0);
+        const todayCount = await this.attachmentsRepository.countDocuments({
+          file_type: 'image',
+          task_id: taskId,
+          created_at: { $gte: startOfDay },
+        }).exec();
+
+        if (todayCount >= limit) {
+          throw new ForbiddenException({
+            code: 'DAILY_MEDIA_LIMIT_EXCEEDED',
+            message: `Daily media upload limit of ${limit} photos reached for today on this site.`,
+          });
+        }
+      }
     }
 
     const attachmentId = randomUUID();
@@ -376,12 +878,14 @@ export class TasksService {
       storage_provider: 'database',
       display_name: displayName?.trim() || file.originalname,
       original_name: file.originalname,
-      file_type: this.classifyAttachmentType(file.originalname, file.mimetype),
+      file_type: fileType,
       mime_type: file.mimetype || null,
       file_size: file.size || null,
       file_data: file.buffer,
       task_id: taskId,
       uploaded_by: userId || null,
+      stage: stage || 'general',
+      client_sync_id: clientSyncId || null,
     });
 
     const saved = await attachment.save();
@@ -393,6 +897,12 @@ export class TasksService {
       )
       .lean()
       .exec();
+
+    // ── Agent 3: Visual Progress & Quality Tagger ──
+    if (fileType === 'image' && file.buffer) {
+      this.tagAttachmentVisualProgress(attachmentId, file.buffer, file.mimetype || 'image/jpeg')
+        .catch(err => this.logger.warn(`Visual tagger background error on attachment ${attachmentId}: ${err.message}`));
+    }
 
     return toCleanObject<TaskAttachment>(updated || saved);
   }
@@ -464,5 +974,74 @@ export class TasksService {
       .findOneAndDelete(buildIdFilter(attachmentId))
       .exec();
     if (!result) throw new NotFoundException('Attachment not found');
+  }
+
+  // ── Agent 3: Async Visual Progress & Quality Tagger ──
+
+  async tagAttachmentVisualProgress(attachmentId: string, imageBuffer: Buffer, mimeType: string): Promise<void> {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) return;
+
+    try {
+      const base64Data = imageBuffer.toString('base64');
+      const systemPrompt = `You are an expert civil construction site inspection engineer. Inspect this construction site photo.
+Classify all visible construction trades and activities from:
+['shuttering', 'rebar', 'dhalai', 'gathuni', 'plaster', 'putty', 'tiles', 'electrical', 'plumbing', 'excavation', 'finishing']
+Generate:
+- tags: string array of matching trade tags
+- quality_notes: 1-sentence engineering observation regarding workmanship, safety, and defect inspection.
+
+Return STRICTLY valid JSON:
+{
+  "tags": string[],
+  "quality_notes": string
+}`;
+
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: systemPrompt },
+                {
+                  inlineData: {
+                    mimeType: mimeType || 'image/jpeg',
+                    data: base64Data,
+                  },
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+          },
+        }),
+      });
+
+      if (!response.ok) return;
+      const resData = await response.json();
+      const content = resData?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!content) return;
+
+      const parsed = JSON.parse(content);
+      if (parsed.tags || parsed.quality_notes) {
+        await this.attachmentsRepository.findOneAndUpdate(
+          buildIdFilter(attachmentId),
+          {
+            $set: {
+              ai_tags: parsed.tags || [],
+              ai_quality_notes: parsed.quality_notes || null,
+            },
+          },
+        );
+      }
+    } catch (err: any) {
+      this.logger.warn(`Visual tagger failed for attachment ${attachmentId}: ${err.message}`);
+    }
   }
 }

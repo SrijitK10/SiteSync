@@ -115,17 +115,6 @@ class _DesktopSectionHeader extends StatelessWidget {
           final summary = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (eyebrow != null) ...[
-                Text(
-                  eyebrow!,
-                  style: AppTheme.label.copyWith(
-                    color: Theme.of(context).colorScheme.primary,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.3,
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
               Text(
                 title,
                 style: Theme.of(context).textTheme.displayLarge?.copyWith(

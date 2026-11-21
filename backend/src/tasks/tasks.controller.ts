@@ -33,6 +33,12 @@ export class TasksController {
     return this.tasksService.create(createTaskDto, req.user?.id);
   }
 
+  @Post('batch')
+  @Roles('admin', 'super_admin', 'site_manager')
+  batchCreate(@Request() req: any, @Body() body: { tasks: any[] }) {
+    return this.tasksService.batchCreateTasks(body.tasks, req.user?.id);
+  }
+
   @Post('copy')
   @Roles('admin', 'super_admin', 'site_manager')
   copyTasks(@Request() req: any, @Body() body: { taskIds: string[]; targetFlatId: string; projectId: string }) {
@@ -52,9 +58,31 @@ export class TasksController {
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
     @Query('flatId') flatId?: string,
+    @Query('milestoneId') milestoneId?: string,
+    @Query('needsFollowUp') needsFollowUp?: string,
+    @Query('assignedTo') assignedTo?: string,
   ) {
     if (!projectId) return [];
-    return this.tasksService.findAllByProject(projectId, range, startDate, endDate, flatId);
+    return this.tasksService.findAllByProject(
+      projectId,
+      range,
+      startDate,
+      endDate,
+      flatId,
+      milestoneId,
+      needsFollowUp,
+      assignedTo,
+    );
+  }
+
+  @Get('my-assigned')
+  @Roles('admin', 'super_admin', 'site_manager', 'viewer')
+  findMyAssigned(
+    @Request() req: any,
+    @Query('status') status?: string,
+    @Query('projectId') projectId?: string,
+  ) {
+    return this.tasksService.findMyAssigned(req.user?.id, status, projectId);
   }
 
   @Get('global/all')
@@ -74,15 +102,77 @@ export class TasksController {
   }
 
   @Patch(':id')
-  @Roles('admin', 'super_admin', 'site_manager')
+  @Roles('admin', 'super_admin', 'site_manager', 'viewer')
   update(@Request() req: any, @Param('id') id: string, @Body() updateTaskDto: any) {
-    return this.tasksService.update(id, updateTaskDto, req.user?.id);
+    return this.tasksService.update(id, updateTaskDto, req.user?.id, req.user?.role);
   }
 
   @Delete(':id')
   @Roles('admin', 'super_admin', 'site_manager')
   remove(@Param('id') id: string) {
     return this.tasksService.remove(id);
+  }
+
+  // ── Subtasks Endpoints ──
+
+  @Post(':id/subtasks')
+  @Roles('admin', 'super_admin', 'site_manager')
+  addSubtask(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Body() body: { title: string },
+  ) {
+    return this.tasksService.addSubtask(id, body.title, req.user?.id);
+  }
+
+  @Patch(':id/subtasks/:subtaskId')
+  @Roles('admin', 'super_admin', 'site_manager', 'viewer')
+  updateSubtask(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Param('subtaskId') subtaskId: string,
+    @Body() body: any,
+  ) {
+    return this.tasksService.updateSubtask(id, subtaskId, body, req.user?.id, req.user?.role);
+  }
+
+  @Delete(':id/subtasks/:subtaskId')
+  @Roles('admin', 'super_admin', 'site_manager')
+  removeSubtask(
+    @Param('id') id: string,
+    @Param('subtaskId') subtaskId: string,
+  ) {
+    return this.tasksService.removeSubtask(id, subtaskId);
+  }
+
+  // ── Notes & Follow-up Endpoints ──
+
+  @Post(':id/notes')
+  @Roles('admin', 'super_admin', 'site_manager')
+  addNote(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Body() body: { content: string; needs_follow_up?: boolean },
+  ) {
+    return this.tasksService.addNote(id, body, {
+      id: req.user?.id,
+      name: req.user?.name,
+      role: req.user?.role,
+    });
+  }
+
+  @Patch(':id/notes/:noteId/resolve')
+  @Roles('admin', 'super_admin', 'site_manager')
+  resolveNote(
+    @Request() req: any,
+    @Param('id') id: string,
+    @Param('noteId') noteId: string,
+    @Body() body: { follow_up_note?: string },
+  ) {
+    return this.tasksService.resolveNote(id, noteId, body, {
+      id: req.user?.id,
+      name: req.user?.name,
+    });
   }
 
   // ── Task Attachments ──
@@ -94,7 +184,7 @@ export class TasksController {
     @Param('taskId') taskId: string,
     @Body() body: any,
   ) {
-    return this.tasksService.addAttachment(taskId, body, req.user?.id);
+    return this.tasksService.addAttachment(taskId, body, req.user?.id, req.user?.role);
   }
 
   @Post(':taskId/attachments/upload')
@@ -105,12 +195,17 @@ export class TasksController {
     @Param('taskId') taskId: string,
     @UploadedFile() file: any,
     @Body('displayName') displayName?: string,
+    @Body('stage') stage?: string,
+    @Body('client_sync_id') clientSyncId?: string,
   ) {
     return this.tasksService.addUploadedAttachment(
       taskId,
       file,
       displayName,
       req.user?.id,
+      req.user?.role,
+      stage,
+      clientSyncId,
     );
   }
 

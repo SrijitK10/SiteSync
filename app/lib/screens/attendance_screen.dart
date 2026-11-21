@@ -13,6 +13,7 @@ import '../widgets/app_button.dart';
 import '../widgets/app_text_field.dart';
 import '../widgets/desktop_section_shell.dart';
 import '../services/api_client.dart';
+import '../state/auth_provider.dart';
 
 class AttendanceScreen extends ConsumerStatefulWidget {
   final String projectId;
@@ -934,8 +935,258 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen>
     );
   }
 
+  void _showCrossSiteContractorRollup(BuildContext context) {
+    String selectedRange = 'today';
+    bool isLoading = true;
+    List<Map<String, dynamic>> rollupData = [];
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: isWindowsDesktop ? Colors.transparent : AppTheme.background,
+      builder: (sheetCtx) {
+        final content = StatefulBuilder(
+          builder: (context, setSheetState) {
+            void fetchRollup() async {
+              setSheetState(() => isLoading = true);
+              try {
+                final res = await apiClient.get('/attendance/contractors-rollup?range=$selectedRange');
+                if (res.data is List) {
+                  setSheetState(() {
+                    rollupData = (res.data as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+                    isLoading = false;
+                  });
+                }
+              } catch (e) {
+                debugPrint('Error fetching contractor rollup: $e');
+                setSheetState(() => isLoading = false);
+              }
+            }
+
+            if (isLoading && rollupData.isEmpty) {
+              fetchRollup();
+            }
+
+            final isDark = Theme.of(context).brightness == Brightness.dark;
+
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(Icons.analytics_outlined, color: Colors.teal),
+                            SizedBox(width: 8),
+                            Text(
+                              'Cross-Site Contractor Rollup',
+                              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                        IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Aggregated worker-days across all active projects without double-counting',
+                      style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Range chips
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _buildRollupRangeChip('today', 'Today', selectedRange, (val) {
+                            setSheetState(() {
+                              selectedRange = val;
+                              isLoading = true;
+                            });
+                            fetchRollup();
+                          }),
+                          const SizedBox(width: 6),
+                          _buildRollupRangeChip('weekly', 'This Week', selectedRange, (val) {
+                            setSheetState(() {
+                              selectedRange = val;
+                              isLoading = true;
+                            });
+                            fetchRollup();
+                          }),
+                          const SizedBox(width: 6),
+                          _buildRollupRangeChip('monthly', 'This Month', selectedRange, (val) {
+                            setSheetState(() {
+                              selectedRange = val;
+                              isLoading = true;
+                            });
+                            fetchRollup();
+                          }),
+                          const SizedBox(width: 6),
+                          _buildRollupRangeChip('all', 'All Time', selectedRange, (val) {
+                            setSheetState(() {
+                              selectedRange = val;
+                              isLoading = true;
+                            });
+                            fetchRollup();
+                          }),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    if (isLoading)
+                      const Center(child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()))
+                    else if (rollupData.isEmpty)
+                      Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(32),
+                          child: Text(
+                            'No attendance records found for this period.',
+                            style: TextStyle(fontSize: 14, color: AppTheme.textSecondary),
+                          ),
+                        ),
+                      )
+                    else
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 400),
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: rollupData.length,
+                          itemBuilder: (ctx, i) {
+                            final c = rollupData[i];
+                            final name = c['contractor_name'] ?? 'Contractor';
+                            final totalWorkers = c['total_workers'] ?? 0;
+                            final labourers = c['total_labourers'] ?? 0;
+                            final mistris = c['total_mistris'] ?? 0;
+                            final maatiKata = c['total_maati_kata'] ?? 0;
+                            final santras = c['total_santras'] ?? 0;
+                            final sitesCount = c['sites_count'] ?? 0;
+
+                            return Card(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              elevation: 1,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                side: BorderSide(color: isDark ? Colors.white12 : Colors.black12),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            name,
+                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                          ),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: Colors.teal.withValues(alpha: 0.15),
+                                            borderRadius: BorderRadius.circular(8),
+                                          ),
+                                          child: Text(
+                                            '$totalWorkers workers',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: Colors.teal,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      'Active across $sitesCount site(s)',
+                                      style: TextStyle(fontSize: 11, color: isDark ? Colors.white60 : Colors.black54),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: [
+                                        _buildTradeBadge('Labourers: $labourers', Colors.blue, isDark),
+                                        _buildTradeBadge('Mistris: $mistris', Colors.teal, isDark),
+                                        _buildTradeBadge('Maati-Kata: $maatiKata', Colors.deepOrange, isDark),
+                                        _buildTradeBadge('Santras: $santras', Colors.purple, isDark),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+
+        if (isWindowsDesktop) {
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 580),
+              child: Container(
+                decoration: AppTheme.desktopPaneDecoration(context, radius: 24),
+                child: content,
+              ),
+            ),
+          );
+        }
+        return content;
+      },
+    );
+  }
+
+  Widget _buildRollupRangeChip(String value, String label, String current, Function(String) onSelect) {
+    final isSelected = current == value;
+    return ChoiceChip(
+      label: Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+      selected: isSelected,
+      onSelected: (val) {
+        if (val) onSelect(value);
+      },
+    );
+  }
+
+  Widget _buildTradeBadge(String text, Color color, bool isDark) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: isDark ? 0.2 : 0.12),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final user = ref.watch(authProvider).currentUser;
+    final isAdmin = user?.role.isAdmin ?? false;
+
     if (isWindowsDesktop) {
       return Scaffold(
         backgroundColor: Colors.transparent,
@@ -944,6 +1195,12 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen>
             : DesktopSectionShell(
                 title: 'Attendance Roster',
                 actions: [
+                  if (isAdmin)
+                    OutlinedButton.icon(
+                      onPressed: () => _showCrossSiteContractorRollup(context),
+                      icon: const Icon(Icons.analytics_outlined),
+                      label: const Text('Cross-Site Rollup'),
+                    ),
                   OutlinedButton.icon(
                     onPressed: () => _showManageContractorsDialog(context),
                     icon: const Icon(Icons.group_outlined),
@@ -999,41 +1256,61 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen>
                   else
                     Align(
                       alignment: Alignment.centerRight,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          TextButton.icon(
-                            onPressed: () =>
-                                _showManageContractorsDialog(context),
-                            icon: Icon(
-                              Icons.group,
-                              size: 18,
-                              color: AppTheme.accent,
-                            ),
-                            label: Text(
-                              'Contractors',
-                              style: TextStyle(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (isAdmin)
+                              TextButton.icon(
+                                onPressed: () =>
+                                    _showCrossSiteContractorRollup(context),
+                                icon: const Icon(
+                                  Icons.analytics_outlined,
+                                  size: 18,
+                                  color: Colors.teal,
+                                ),
+                                label: const Text(
+                                  'Cross-Site',
+                                  style: TextStyle(
+                                    color: Colors.teal,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            TextButton.icon(
+                              onPressed: () =>
+                                  _showManageContractorsDialog(context),
+                              icon: Icon(
+                                Icons.group,
+                                size: 18,
                                 color: AppTheme.accent,
-                                fontWeight: FontWeight.w600,
+                              ),
+                              label: Text(
+                                'Contractors',
+                                style: TextStyle(
+                                  color: AppTheme.accent,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
-                          ),
-                          TextButton.icon(
-                            onPressed: () => _showExportOptions(context),
-                            icon: Icon(
-                              Icons.download,
-                              size: 18,
-                              color: AppTheme.primary,
-                            ),
-                            label: Text(
-                              'Reports',
-                              style: TextStyle(
+                            TextButton.icon(
+                              onPressed: () => _showExportOptions(context),
+                              icon: Icon(
+                                Icons.download,
+                                size: 18,
                                 color: AppTheme.primary,
-                                fontWeight: FontWeight.w600,
+                              ),
+                              label: Text(
+                                'Reports',
+                                style: TextStyle(
+                                  color: AppTheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   const SizedBox(height: 8),

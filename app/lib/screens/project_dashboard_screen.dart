@@ -6,12 +6,15 @@ import '../theme/app_theme.dart';
 import '../state/auth_provider.dart';
 import '../state/projects_provider.dart';
 import '../state/unread_tracker_provider.dart';
+import '../state/location_provider.dart';
 import '../services/platform_utils.dart';
 import '../l10n/app_localizations.dart';
 import 'attendance_screen.dart';
 import 'calendar_screen.dart';
 import 'tasks_tab.dart';
 import 'gallery_tab.dart';
+import 'material_requests_screen.dart';
+import '../widgets/sync_status_pill.dart';
 
 class ProjectDashboardScreen extends ConsumerStatefulWidget {
   final String projectId;
@@ -78,7 +81,7 @@ class _ProjectDashboardScreenState
   void _onTabChanged(int index, {required bool isViewer, String? userId}) {
     setState(() => _currentIndex = index);
 
-    final progressIndex = isViewer ? null : 3;
+    final progressIndex = isViewer ? null : 4;
     if (progressIndex != null && index == progressIndex && userId != null) {
       ref
           .read(unreadTrackerProvider.notifier)
@@ -107,13 +110,17 @@ class _ProjectDashboardScreenState
       orElse: () => <String, dynamic>{},
     );
 
+    final accentColor = AppTheme.colorFromHex(currentProject['accent_color']);
+    final mismatchProject = ref.watch(activeGeofenceMismatchProvider(widget.projectId));
+    final hideBackOnMobile = !isWindows && projects.length <= 1 && (currentUser?.role.value == 'site_manager' || isViewer);
+
     final resolvedProjectName =
         widget.projectName ??
         (currentProject['name'] as String?) ??
         AppLocalizations.of(context)!.activeWorkspace;
     final resolvedProjectLocation =
         widget.projectLocation ?? (currentProject['location'] as String?);
-    final progressTabIndex = isViewer ? null : 3;
+    final progressTabIndex = isViewer ? null : 4;
     final progressUnreadCount = currentUser == null || isViewer
         ? 0
         : ref
@@ -131,6 +138,7 @@ class _ProjectDashboardScreenState
     // Isolated Stack mapping precise structural context directly below
     final List<Widget> pages = [
       TasksTab(projectId: widget.projectId),
+      MaterialRequestsScreen(projectId: widget.projectId),
       CalendarScreen(projectId: widget.projectId),
       if (!isViewer) AttendanceScreen(projectId: widget.projectId),
       if (!isViewer)
@@ -162,6 +170,27 @@ class _ProjectDashboardScreenState
             : AppTheme.surface,
         titleSpacing: isWindows ? 20 : null,
         centerTitle: false,
+        automaticallyImplyLeading: !hideBackOnMobile,
+        leading: hideBackOnMobile
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.arrow_back),
+                // Pops out of the specific Project Workspace entirely back to Global Projects Landing
+                onPressed: () {
+                  if (context.canPop()) {
+                    context.pop();
+                  } else {
+                    context.go('/projects');
+                  }
+                },
+              ),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(4),
+          child: Container(
+            height: 4,
+            color: accentColor,
+          ),
+        ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -185,18 +214,9 @@ class _ProjectDashboardScreenState
               ),
           ],
         ),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          // Pops out of the specific Project Workspace entirely back to Global Projects Landing
-          onPressed: () {
-            if (context.canPop()) {
-              context.pop();
-            } else {
-              context.go('/projects');
-            }
-          },
-        ),
         actions: [
+          const SyncStatusPill(),
+          const SizedBox(width: 4),
           IconButton(
             icon: const Icon(Icons.settings_outlined),
             tooltip: AppLocalizations.of(context)!.settingsTitle,
@@ -204,8 +224,49 @@ class _ProjectDashboardScreenState
           ),
         ],
       ),
-      body: LayoutBuilder(
-        builder: (context, constraints) {
+      body: Column(
+        children: [
+          if (mismatchProject != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              color: const Color(0xFFFFF3CD),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.location_on_outlined,
+                    color: Color(0xFF856404),
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'You appear to be on-site at "${mismatchProject['name']}". Switch workspace?',
+                      style: const TextStyle(
+                        color: Color(0xFF856404),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      context.go('/projects/${mismatchProject['id']}');
+                    },
+                    child: const Text(
+                      'Switch',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF856404),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
           if (constraints.maxWidth > 600) {
             if (isWindows) {
               return Padding(
@@ -249,6 +310,11 @@ class _ProjectDashboardScreenState
                             label: Text(
                               AppLocalizations.of(context)!.tasksTitle,
                             ),
+                          ),
+                          const NavigationRailDestination(
+                            icon: Icon(Icons.inventory_2_outlined),
+                            selectedIcon: Icon(Icons.inventory_2),
+                            label: Text('Materials'),
                           ),
                           NavigationRailDestination(
                             icon: const Icon(Icons.calendar_month),
@@ -318,6 +384,11 @@ class _ProjectDashboardScreenState
                       icon: const Icon(Icons.assignment),
                       label: Text(AppLocalizations.of(context)!.tasksTitle),
                     ),
+                    const NavigationRailDestination(
+                      icon: Icon(Icons.inventory_2_outlined),
+                      selectedIcon: Icon(Icons.inventory_2),
+                      label: Text('Materials'),
+                    ),
                     NavigationRailDestination(
                       icon: const Icon(Icons.calendar_month),
                       label: Text(AppLocalizations.of(context)!.calendarTitle),
@@ -349,6 +420,9 @@ class _ProjectDashboardScreenState
           return pages[_currentIndex];
         },
       ),
+    ),
+  ],
+),
       bottomNavigationBar: MediaQuery.of(context).size.width <= 600
           ? BottomNavigationBar(
               currentIndex: _currentIndex,
@@ -365,6 +439,11 @@ class _ProjectDashboardScreenState
                 BottomNavigationBarItem(
                   icon: const Icon(Icons.assignment),
                   label: AppLocalizations.of(context)!.tasksTitle,
+                ),
+                const BottomNavigationBarItem(
+                  icon: Icon(Icons.inventory_2_outlined),
+                  activeIcon: Icon(Icons.inventory_2),
+                  label: 'Materials',
                 ),
                 BottomNavigationBarItem(
                   icon: const Icon(Icons.calendar_month),

@@ -14,6 +14,27 @@ export class UsersController {
     return this.usersService.updateFcmToken(req.user.id, fcm_token);
   }
 
+  @Patch('me/notification-preferences')
+  updateNotificationPreferences(
+    @Request() req: any,
+    @Body() prefs: { instant_critical?: boolean; daily_digest?: boolean },
+  ) {
+    return this.usersService.updateNotificationPreferences(req.user.userId || req.user.id, prefs);
+  }
+
+  @Post('me/admin-pin')
+  @Roles('admin', 'super_admin')
+  setAdminPin(@Request() req: any, @Body('pin') pin: string) {
+    return this.usersService.setAdminPin(req.user.userId || req.user.id, pin);
+  }
+
+  @Get('me/has-admin-pin')
+  @Roles('admin', 'super_admin')
+  async hasAdminPin(@Request() req: any) {
+    const hasPin = await this.usersService.hasAdminPin(req.user.userId || req.user.id);
+    return { hasPin };
+  }
+
 
   @Post()
   @Roles('admin', 'super_admin')
@@ -23,8 +44,14 @@ export class UsersController {
   }
 
   @Get()
-  @Roles('admin', 'super_admin')
+  @Roles('admin', 'super_admin', 'site_manager')
   findAll() {
+    return this.usersService.findAll();
+  }
+
+  @Get('assignable')
+  @Roles('admin', 'super_admin', 'site_manager', 'viewer')
+  findAssignable() {
     return this.usersService.findAll();
   }
 

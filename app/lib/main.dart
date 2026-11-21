@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +15,8 @@ import 'services/platform_utils.dart';
 import 'theme/app_theme.dart';
 import 'state/auth_provider.dart';
 import 'state/settings_provider.dart';
+import 'state/projects_provider.dart';
+import 'state/location_provider.dart';
 import 'l10n/app_localizations.dart';
 import 'screens/login_screen.dart';
 import 'screens/signup_screen.dart';
@@ -26,15 +29,22 @@ import 'screens/share_to_task_screen.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/main_shell_screen.dart';
 import 'screens/assistant_screen.dart';
+import 'screens/my_tasks_screen.dart';
+import 'screens/super_admin_dashboard_screen.dart';
 
 final _shellNavigatorKey = GlobalKey<NavigatorState>();
 
 class _RouterRefreshNotifier extends ChangeNotifier {
   _RouterRefreshNotifier(this.ref) {
     ref.listen<AuthState>(authProvider, (previous, next) => notifyListeners());
+    ref.listen<AsyncValue<List<Map<String, dynamic>>>>(
+      projectsProvider,
+      (previous, next) => notifyListeners(),
+    );
   }
 
   final Ref ref;
+  bool _hasCheckedInitialLanding = false;
 
   String? redirect(BuildContext context, GoRouterState state) {
     final authState = ref.read(authProvider);
@@ -48,11 +58,53 @@ class _RouterRefreshNotifier extends ChangeNotifier {
         state.matchedLocation == '/forgot-password';
 
     if (!authState.isAuthenticated) {
+      _hasCheckedInitialLanding = false;
       return isAuthRoute ? null : '/login';
     }
 
     if (isAuthRoute) {
       return '/projects';
+    }
+
+    // Role-Adaptive Initial Session Landing:
+    // If user has already navigated or been evaluated, don't hijack routing.
+    if (_hasCheckedInitialLanding) return null;
+
+    if (state.matchedLocation != '/projects') {
+      _hasCheckedInitialLanding = true;
+      return null;
+    }
+
+    // If projects are still loading, wait before evaluating initial landing
+    final projectsAsync = ref.read(projectsProvider);
+    if (projectsAsync.isLoading) return null;
+
+    final projects = projectsAsync.asData?.value ?? [];
+    final currentUser = authState.currentUser;
+    final role = currentUser?.role.value;
+
+    if (role == 'site_manager' || role == 'viewer') {
+      if (projects.length == 1) {
+        final pid = projects.first['id']?.toString();
+        if (pid != null && pid.isNotEmpty) {
+          _hasCheckedInitialLanding = true;
+          return '/projects/$pid';
+        }
+      } else if (projects.length >= 2) {
+        final nearest = ref.read(nearestProjectProvider);
+        if (nearest != null) {
+          final pid = nearest['id']?.toString();
+          if (pid != null && pid.isNotEmpty) {
+            _hasCheckedInitialLanding = true;
+            return '/projects/$pid';
+          }
+        }
+      }
+    }
+
+    // If no single/nearest match, mark checked and remain on /projects
+    if (projects.isNotEmpty) {
+      _hasCheckedInitialLanding = true;
     }
 
     return null;
@@ -89,6 +141,16 @@ final routerProvider = Provider<GoRouter>((ref) {
           return null;
         },
       ),
+      GoRoute(
+        path: '/super-admin',
+        builder: (context, state) => const SuperAdminDashboardScreen(),
+        redirect: (context, state) {
+          final user = ref.read(authProvider).currentUser;
+          if (user == null) return '/login';
+          if (!user.role.isSuperAdmin && !user.role.isAdmin) return '/projects';
+          return null;
+        },
+      ),
       ShellRoute(
         navigatorKey: _shellNavigatorKey,
         builder: (context, state, child) => MainShellScreen(child: child),
@@ -96,6 +158,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/projects',
             builder: (context, state) => const ProjectsScreen(),
+          ),
+          GoRoute(
+            path: '/my-tasks',
+            builder: (context, state) => const MyTasksScreen(),
           ),
           GoRoute(
             path: '/dashboard',
@@ -147,6 +213,7 @@ void main() async {
   HttpOverrides.global = _CloudinaryHttpOverrides();
   WidgetsFlutterBinding.ensureInitialized();
   if (!isWindowsDesktop) {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     try {
       await Firebase.initializeApp(
         options: DefaultFirebaseOptions.currentPlatform,
@@ -184,25 +251,111 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
     AppTheme.syncWithContext(context);
     final mediaQuery = MediaQuery.of(context);
     final brightness = Theme.of(context).brightness;
+    final isDark = brightness == Brightness.dark;
 
-    // Style the system navigation bar to blend with the app
-    SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
-      systemNavigationBarColor: brightness == Brightness.dark ? Colors.black : Colors.white,
-      systemNavigationBarDividerColor: brightness == Brightness.dark ? Colors.black : Colors.white,
-      systemNavigationBarIconBrightness:
-          brightness == Brightness.dark ? Brightness.light : Brightness.dark,
-    ));
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: SystemUiOverlay.values);
+    // Solid opaque colors for the system top & bottom bars matching app theme
+    final topBarColor =
+        isDark ? const Color(0xFF0F1B30) : const Color(0xFFFFFEFE);
+    final navBarColor =
+        isDark ? const Color(0xFF0F1B30) : const Color(0xFFFFFEFE);
+    final dividerColor =
+        isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
+    final iconBrightness = isDark ? Brightness.light : Brightness.dark;
 
-    return KeyedSubtree(
-      key: ValueKey(
-        '${settings.themeMode.name}-${settings.textScalePreset.name}-${brightness.name}-${settings.locale.languageCode}',
+    final overlayStyle = SystemUiOverlayStyle(
+      statusBarColor: topBarColor,
+      statusBarIconBrightness: iconBrightness,
+      statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+      systemStatusBarContrastEnforced: false,
+      systemNavigationBarColor: navBarColor,
+      systemNavigationBarDividerColor: dividerColor,
+      systemNavigationBarIconBrightness: iconBrightness,
+      systemNavigationBarContrastEnforced: false,
+    );
+
+    SystemChrome.setSystemUIOverlayStyle(overlayStyle);
+
+    // Calculate physical top status bar and bottom navigation bar insets.
+    final rawTopInset = mediaQuery.padding.top;
+    final topInset = isWindowsDesktop ? 0.0 : rawTopInset;
+    final showOpaqueTopBar = topInset > 0;
+
+    final rawBottomInset = mediaQuery.viewPadding.bottom;
+    final isKeyboardOpen = mediaQuery.viewInsets.bottom > 0;
+    final bottomInset =
+        (isKeyboardOpen || isWindowsDesktop) ? 0.0 : rawBottomInset;
+    final showOpaqueBottomBar = bottomInset > 0;
+
+    // Properly calculate available fitted screen height so screens scale and fit
+    // cleanly without RenderFlex overflow or clumsy crowding across different devices.
+    final fittedHeight = mediaQuery.size.height -
+        (showOpaqueTopBar ? topInset : 0.0) -
+        (showOpaqueBottomBar ? bottomInset : 0.0);
+    final fittedSize = Size(mediaQuery.size.width, math.max(0.0, fittedHeight));
+
+    // Scale text smoothly while honoring user setting and preventing overflow on small screens
+    final baseTextScale = settings.textScalePreset.scale;
+    // On narrower phones (< 360dp), scale slightly down so buttons and labels don't clip
+    final widthFactor = mediaQuery.size.width < 360
+        ? (mediaQuery.size.width / 360).clamp(0.85, 1.0)
+        : 1.0;
+    final effectiveTextScale = (baseTextScale * widthFactor).clamp(0.85, 1.35);
+
+    // Remove top and bottom insets from child widgets so screens, AppBars,
+    // BottomNavigationBar, modal sheets, and scroll views layout cleanly in the
+    // fitted region without duplicate offsets or colliding with the phone's bars.
+    final effectiveMediaQuery = mediaQuery.copyWith(
+      size: fittedSize,
+      textScaler: TextScaler.linear(effectiveTextScale),
+      padding: mediaQuery.padding.copyWith(
+        top: showOpaqueTopBar ? 0 : mediaQuery.padding.top,
+        bottom: showOpaqueBottomBar ? 0 : mediaQuery.padding.bottom,
       ),
-      child: MediaQuery(
-        data: mediaQuery.copyWith(
-          textScaler: TextScaler.linear(settings.textScalePreset.scale),
+      viewPadding: mediaQuery.viewPadding.copyWith(
+        top: showOpaqueTopBar ? 0 : mediaQuery.viewPadding.top,
+        bottom: showOpaqueBottomBar ? 0 : mediaQuery.viewPadding.bottom,
+      ),
+    );
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayStyle,
+      child: KeyedSubtree(
+        key: ValueKey(
+          '${settings.themeMode.name}-${settings.textScalePreset.name}-${brightness.name}-${settings.locale.languageCode}',
         ),
-        child: child ?? const SizedBox.shrink(),
+        child: Container(
+          color: topBarColor,
+          child: Column(
+            children: [
+              if (showOpaqueTopBar)
+                Container(
+                  height: topInset,
+                  width: double.infinity,
+                  color: topBarColor,
+                ),
+              Expanded(
+                child: MediaQuery(
+                  data: effectiveMediaQuery,
+                  child: child ?? const SizedBox.shrink(),
+                ),
+              ),
+              if (showOpaqueBottomBar)
+                Container(
+                  height: bottomInset,
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: navBarColor,
+                    border: Border(
+                      top: BorderSide(
+                        color: dividerColor,
+                        width: 0.5,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

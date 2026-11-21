@@ -88,71 +88,89 @@ class _CalendarScreenState extends State<CalendarScreen> {
         ? 'No date selected'
         : DateFormat('dd MMM yyyy').format(_selectedDay!);
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    Widget buildTaskCard(dynamic t) {
+      final bool isDone = t['status'] == 'completed';
+      final bool completedToday =
+          isDone &&
+          t['completed_at'] ==
+              _selectedDay!.toIso8601String().split('T')[0];
+
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Container(
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF1E293B) : AppTheme.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.06),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.03),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: ListTile(
+            leading: CircleAvatar(
+              backgroundColor: isDone
+                  ? AppTheme.success.withAlpha(40)
+                  : AppTheme.accent.withAlpha(40),
+              child: Icon(
+                isDone ? Icons.check : Icons.assignment_outlined,
+                color: isDone ? AppTheme.success : AppTheme.accent,
+                size: 20,
+              ),
+            ),
+            title: Text(
+              () {
+                final title = t['title'] ?? 'Untitled';
+                final flatNumber = t['flat']?['flat_number']?.toString();
+                return flatNumber != null && flatNumber.isNotEmpty
+                    ? '$flatNumber: $title'
+                    : title;
+              }(),
+              style: AppTheme.body.copyWith(
+                fontWeight: FontWeight.w600,
+                decoration: isDone ? TextDecoration.lineThrough : null,
+              ),
+            ),
+            subtitle: Text(
+              completedToday
+                  ? 'Completed today'
+                  : (isDone
+                      ? 'Completed earlier'
+                      : 'Active for this date'),
+              style: AppTheme.label,
+            ),
+          ),
+        ),
+      );
+    }
+
     Widget buildTaskList() {
       return selectedTasks.isEmpty
           ? Center(
-              child: Text(
-                isWindows
-                    ? 'No assignments are active for $selectedLabel.'
-                    : 'No tracking events logically spanning this bound.',
-                style: AppTheme.body.copyWith(
-                  color: AppTheme.textSecondary,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Text(
+                  isWindows
+                      ? 'No assignments active for $selectedLabel.'
+                      : 'No tasks active for this date.',
+                  style: AppTheme.body.copyWith(
+                    color: AppTheme.textSecondary,
+                  ),
+                  textAlign: TextAlign.center,
                 ),
-                textAlign: TextAlign.center,
               ),
             )
           : ListView.builder(
               padding: const EdgeInsets.fromLTRB(0, 4, 0, 8),
               itemCount: selectedTasks.length,
-              itemBuilder: (context, index) {
-                final t = selectedTasks[index];
-                final bool isDone = t['status'] == 'completed';
-                final bool completedToday =
-                    isDone &&
-                    t['completed_at'] ==
-                        _selectedDay!.toIso8601String().split('T')[0];
-
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: AppTheme.buildGlassContainer(
-                    context,
-                    radius: isWindows ? 16 : 8,
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: ListTile(
-                      leading: CircleAvatar(
-                        backgroundColor: isDone
-                            ? AppTheme.success.withAlpha(50)
-                            : AppTheme.accent.withAlpha(50),
-                        child: Icon(
-                          isDone ? Icons.check : Icons.local_fire_department,
-                          color: isDone ? AppTheme.success : AppTheme.accent,
-                        ),
-                      ),
-                      title: Text(
-                        () {
-                          final title = t['title'] ?? 'Untitled';
-                          final flatNumber = t['flat']?['flat_number']?.toString();
-                          return flatNumber != null && flatNumber.isNotEmpty
-                              ? '$flatNumber: $title'
-                              : title;
-                        }(),
-                        style: AppTheme.body.copyWith(
-                          fontWeight: FontWeight.w600,
-                          decoration: isDone ? TextDecoration.lineThrough : null,
-                        ),
-                      ),
-                      subtitle: Text(
-                        completedToday
-                            ? 'Checked off today'
-                            : (isDone
-                                ? 'Completed earlier'
-                                : 'Still active for this date'),
-                        style: AppTheme.label,
-                      ),
-                    ),
-                  ),
-                );
-              },
+              itemBuilder: (context, index) => buildTaskCard(selectedTasks[index]),
             );
     }
 
@@ -231,62 +249,118 @@ class _CalendarScreenState extends State<CalendarScreen> {
       );
     }
 
+    final selectedDateStr = _selectedDay == null
+        ? ''
+        : '${_selectedDay!.year}-${_selectedDay!.month.toString().padLeft(2, '0')}-${_selectedDay!.day.toString().padLeft(2, '0')}';
+
     return Scaffold(
       backgroundColor: AppTheme.background,
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  color: AppTheme.surface,
-                  child: TableCalendar(
-                    firstDay: DateTime.utc(2020, 1, 1),
-                    lastDay: DateTime.utc(2030, 12, 31),
-                    focusedDay: _focusedDay,
-                    selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
-                    onDaySelected: (selectedDay, focusedDay) {
-                      setState(() {
-                        _selectedDay = selectedDay;
-                        _focusedDay = focusedDay;
-                      });
-                    },
-                    eventLoader: _getTasksForDay,
-                    calendarStyle: CalendarStyle(
-                      selectedDecoration: BoxDecoration(
-                        color: AppTheme.primary,
-                        shape: BoxShape.circle,
-                      ),
-                      todayDecoration: BoxDecoration(
-                        color: AppTheme.accent,
-                        shape: BoxShape.circle,
-                      ),
-                      markerDecoration: BoxDecoration(
-                        color: AppTheme.textSecondary,
-                        shape: BoxShape.circle,
-                      ),
+          : CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Container(
+                    margin: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF1E293B) : AppTheme.surface,
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.04),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
                     ),
-                    headerStyle: const HeaderStyle(
-                      formatButtonVisible: false,
-                      titleCentered: true,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: TableCalendar(
+                        firstDay: DateTime.utc(2020, 1, 1),
+                        lastDay: DateTime.utc(2030, 12, 31),
+                        focusedDay: _focusedDay,
+                        selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
+                        onDaySelected: (selectedDay, focusedDay) {
+                          setState(() {
+                            _selectedDay = selectedDay;
+                            _focusedDay = focusedDay;
+                          });
+                        },
+                        eventLoader: _getTasksForDay,
+                        calendarStyle: CalendarStyle(
+                          selectedDecoration: BoxDecoration(
+                            color: AppTheme.primary,
+                            shape: BoxShape.circle,
+                          ),
+                          todayDecoration: BoxDecoration(
+                            color: AppTheme.accent,
+                            shape: BoxShape.circle,
+                          ),
+                          markerDecoration: BoxDecoration(
+                            color: AppTheme.textSecondary,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        headerStyle: const HeaderStyle(
+                          formatButtonVisible: false,
+                          titleCentered: true,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Text(
-                    'Assignments for ${_selectedDay!.year}-${_selectedDay!.month.toString().padLeft(2, '0')}-${_selectedDay!.day.toString().padLeft(2, '0')}',
-                    style: AppTheme.heading.copyWith(fontSize: 18),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Expanded(
+                SliverToBoxAdapter(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-                    child: buildTaskList(),
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Assignments for $selectedDateStr',
+                          style: AppTheme.heading.copyWith(fontSize: 16),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: isDark ? Colors.white12 : Colors.black.withValues(alpha: 0.06),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            '${selectedTasks.length} tasks',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: isDark ? Colors.white70 : Colors.black87,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
+                if (selectedTasks.isEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 20),
+                      child: Center(
+                        child: Text(
+                          'No tasks active for this date.',
+                          style: AppTheme.body.copyWith(color: AppTheme.textSecondary),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+                    sliver: SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) => buildTaskCard(selectedTasks[index]),
+                        childCount: selectedTasks.length,
+                      ),
+                    ),
+                  ),
               ],
             ),
     );

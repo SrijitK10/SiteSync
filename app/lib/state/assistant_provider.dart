@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/assistant_message.dart';
 import '../services/api_client.dart';
@@ -68,6 +69,33 @@ class AssistantNotifier extends Notifier<AssistantState> {
     state = state.copyWith(isSending: true, error: null);
     try {
       final response = await apiClient.post('/assistant/message', data: {'text': text.trim()});
+      final newMsg = AssistantMessage.fromJson(response.data);
+      state = state.copyWith(
+        myMessages: [...state.myMessages, newMsg],
+        isSending: false,
+      );
+      return newMsg;
+    } catch (e) {
+      state = state.copyWith(isSending: false, error: e.toString());
+      return null;
+    }
+  }
+
+  Future<AssistantMessage?> sendVoiceMessage(String audioFilePath) async {
+    state = state.copyWith(isSending: true, error: null);
+    try {
+      final fileName = audioFilePath.split('/').last;
+      final formData = FormData.fromMap({
+        'audio': await MultipartFile.fromFile(
+          audioFilePath,
+          filename: fileName,
+        ),
+      });
+
+      final response = await apiClient.post(
+        '/assistant/voice',
+        data: formData,
+      );
       final newMsg = AssistantMessage.fromJson(response.data);
       state = state.copyWith(
         myMessages: [...state.myMessages, newMsg],

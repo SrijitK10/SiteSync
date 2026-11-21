@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../services/api_client.dart';
 
 enum AppTextScalePreset {
   standard('Default', 1.0, 'Balanced sizing across the current layout'),
@@ -22,21 +23,29 @@ class AppSettingsState {
     this.themeMode = ThemeMode.system,
     this.textScalePreset = AppTextScalePreset.standard,
     this.locale = const Locale('en'),
+    this.notifyInstantCritical = true,
+    this.notifyDailyDigest = true,
   });
 
   final ThemeMode themeMode;
   final AppTextScalePreset textScalePreset;
   final Locale locale;
+  final bool notifyInstantCritical;
+  final bool notifyDailyDigest;
 
   AppSettingsState copyWith({
     ThemeMode? themeMode,
     AppTextScalePreset? textScalePreset,
     Locale? locale,
+    bool? notifyInstantCritical,
+    bool? notifyDailyDigest,
   }) {
     return AppSettingsState(
       themeMode: themeMode ?? this.themeMode,
       textScalePreset: textScalePreset ?? this.textScalePreset,
       locale: locale ?? this.locale,
+      notifyInstantCritical: notifyInstantCritical ?? this.notifyInstantCritical,
+      notifyDailyDigest: notifyDailyDigest ?? this.notifyDailyDigest,
     );
   }
 }
@@ -45,6 +54,8 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   static const _themeModeKey = 'app_theme_mode';
   static const _textScaleKey = 'app_text_scale';
   static const _localeKey = 'app_locale';
+  static const _notifyInstantCriticalKey = 'app_notify_instant_critical';
+  static const _notifyDailyDigestKey = 'app_notify_daily_digest';
 
   bool _didScheduleLoad = false;
 
@@ -62,11 +73,15 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
     final savedTheme = prefs.getString(_themeModeKey);
     final savedScale = prefs.getString(_textScaleKey);
     final savedLocale = prefs.getString(_localeKey);
+    final savedNotifyInstant = prefs.getBool(_notifyInstantCriticalKey) ?? true;
+    final savedNotifyDigest = prefs.getBool(_notifyDailyDigestKey) ?? true;
 
     state = AppSettingsState(
       themeMode: _themeModeFromString(savedTheme),
       textScalePreset: _textScaleFromString(savedScale),
       locale: savedLocale != null ? Locale(savedLocale) : const Locale('en'),
+      notifyInstantCritical: savedNotifyInstant,
+      notifyDailyDigest: savedNotifyDigest,
     );
   }
 
@@ -86,6 +101,31 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
     state = state.copyWith(locale: loc);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_localeKey, loc.languageCode);
+  }
+
+  Future<void> setNotifyInstantCritical(bool value) async {
+    state = state.copyWith(notifyInstantCritical: value);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_notifyInstantCriticalKey, value);
+    _syncPreferencesWithBackend();
+  }
+
+  Future<void> setNotifyDailyDigest(bool value) async {
+    state = state.copyWith(notifyDailyDigest: value);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_notifyDailyDigestKey, value);
+    _syncPreferencesWithBackend();
+  }
+
+  Future<void> _syncPreferencesWithBackend() async {
+    try {
+      await apiClient.patch('/users/me/notification-preferences', data: {
+        'instant_critical': state.notifyInstantCritical,
+        'daily_digest': state.notifyDailyDigest,
+      });
+    } catch (_) {
+      // Graceful offline fallback
+    }
   }
 
   ThemeMode _themeModeFromString(String? value) {

@@ -42,12 +42,30 @@ class ProjectsNotifier extends AsyncNotifier<List<Map<String, dynamic>>> {
   Future<List<Map<String, dynamic>>> _fetchAndCache() async {
     try {
       final response = await apiClient.get('/projects');
-      final List<dynamic> data = response.data;
-      final list = data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      final dynamic raw = response.data;
+      List<dynamic> data;
+      if (raw is List) {
+        data = raw;
+      } else if (raw is String && raw.trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(raw);
+          data = decoded is List ? decoded : [];
+        } catch (_) {
+          data = [];
+        }
+      } else {
+        data = [];
+      }
+      final list = data
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
       await _saveCache(list);
       return list;
-    } catch (e) {
-      throw Exception('Failed to load active projects. Are you connected to the Backend?');
+    } catch (e, st) {
+      // ignore: avoid_print
+      print('Failed to load active projects: $e\n$st');
+      throw Exception('Failed to load active projects. Are you connected to the Backend? ($e)');
     }
   }
 

@@ -7,6 +7,8 @@ import '../state/auth_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/desktop_section_shell.dart';
 import '../widgets/drawn_app_icon.dart';
+import '../widgets/voice_hold_to_speak_button.dart';
+import '../widgets/audio_read_aloud_button.dart';
 
 class AssistantScreen extends ConsumerStatefulWidget {
   const AssistantScreen({super.key});
@@ -75,7 +77,6 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       return Scaffold(
         backgroundColor: Colors.transparent,
         body: DesktopSectionShell(
-          eyebrow: 'AI SITESYNC',
           title: 'Site Assistant',
           subtitle: 'Natural language task logging & site supervision in Bengali, Banglish, and English',
           metrics: [
@@ -572,13 +573,23 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   }
 
   Widget _buildActionCard(BuildContext context, AssistantMessage msg, bool isDark) {
+    if (msg.isMultiAction) {
+      return _buildMultiActionCard(context, msg, isDark);
+    }
+
     final data = msg.parsedData;
     final isTask = msg.isTask;
     final isAttendance = msg.isAttendance;
+    final isConsumed = msg.isMaterialConsumed;
+    final isRequest = msg.isMaterialRequest;
 
     final headerColor = isAttendance
         ? Colors.green.shade600
-        : (isTask ? Colors.blue.shade600 : Colors.grey.shade600);
+        : (isTask
+            ? Colors.blue.shade600
+            : (isConsumed
+                ? Colors.purple.shade600
+                : (isRequest ? Colors.orange.shade700 : Colors.grey.shade600)));
 
     final isWindows = isWindowsDesktop;
 
@@ -619,7 +630,11 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                 Icon(
                   isAttendance
                       ? Icons.co_present_rounded
-                      : (isTask ? Icons.assignment_rounded : Icons.help_outline),
+                      : (isTask
+                          ? Icons.assignment_rounded
+                          : (isConsumed
+                              ? Icons.inventory_2_outlined
+                              : (isRequest ? Icons.shopping_cart_outlined : Icons.help_outline))),
                   size: 16,
                   color: headerColor,
                 ),
@@ -627,7 +642,11 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                 Text(
                   isAttendance
                       ? 'Attendance Detected'
-                      : (isTask ? 'Task Detected' : 'Site Entry'),
+                      : (isTask
+                          ? 'Task Detected'
+                          : (isConsumed
+                              ? 'Material Used (- Stock)'
+                              : (isRequest ? 'Material Requisition' : 'Site Entry'))),
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
@@ -635,6 +654,8 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                   ),
                 ),
                 const Spacer(),
+                AudioReadAloudButton(text: msg.assistantReply, iconSize: 16),
+                const SizedBox(width: 8),
                 if (msg.isExecuted)
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -732,6 +753,13 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                         Colors.amber.shade800,
                         isDark,
                       ),
+                    if (data['item_name'] != null)
+                      _buildChip(
+                        Icons.category,
+                        '${data['quantity'] ?? ''} ${data['unit'] ?? ''} ${data['item_name']}',
+                        Colors.purple,
+                        isDark,
+                      ),
                   ],
                 ),
 
@@ -771,7 +799,250 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                         },
                         icon: const Icon(Icons.check_circle_outline, size: 16),
                         label: Text(
-                          isAttendance ? 'Confirm Attendance' : 'Confirm & Create',
+                          isAttendance
+                              ? 'Confirm Attendance'
+                              : (isConsumed
+                                  ? 'Confirm Usage (- Stock)'
+                                  : (isRequest ? 'Submit Requisition' : 'Confirm & Create')),
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Multi-Action Composite Confirmation Card ──
+  Widget _buildMultiActionCard(BuildContext context, AssistantMessage msg, bool isDark) {
+    final actions = msg.actions;
+    final isWindows = isWindowsDesktop;
+    const accentColor = Colors.teal;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark
+            ? (isWindows ? const Color(0xFF182238) : const Color(0xFF1E1E2C))
+            : Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: msg.isExecuted
+              ? Colors.green.withValues(alpha: 0.5)
+              : accentColor.withValues(alpha: isDark ? 0.3 : 0.4),
+          width: msg.isExecuted ? 1.5 : 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.05),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header Badge
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  accentColor.withValues(alpha: 0.18),
+                  Colors.blue.withValues(alpha: 0.12),
+                ],
+              ),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(15)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.bolt_rounded, size: 18, color: accentColor),
+                const SizedBox(width: 8),
+                Text(
+                  'Multi-Action (${actions.length} items)',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: accentColor,
+                  ),
+                ),
+                const Spacer(),
+                AudioReadAloudButton(text: msg.assistantReply, iconSize: 16),
+                const SizedBox(width: 8),
+                if (msg.isExecuted)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.green.shade600,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.check, size: 12, color: Colors.white),
+                        SizedBox(width: 4),
+                        Text(
+                          'ALL SAVED',
+                          style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (msg.isCancelled)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.grey,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Text(
+                      'CANCELLED',
+                      style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  msg.assistantReply,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: isDark ? Colors.white.withValues(alpha: 0.9) : Colors.black87,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                // Multi-Action Segmented Tiles
+                ...actions.map((act) {
+                  final actionMap = act is Map<String, dynamic> ? act : <String, dynamic>{};
+                  final type = actionMap['type']?.toString() ?? 'action';
+
+                  IconData icon = Icons.check_circle_outline;
+                  Color color = Colors.grey;
+                  String label = 'Action';
+
+                  if (type == 'attendance') {
+                    icon = Icons.co_present_rounded;
+                    color = Colors.green.shade600;
+                    label = 'Attendance';
+                  } else if (type == 'task') {
+                    icon = Icons.assignment_rounded;
+                    color = Colors.blue.shade600;
+                    label = 'Task';
+                  } else if (type == 'material_consumed') {
+                    icon = Icons.inventory_2_outlined;
+                    color = Colors.purple.shade600;
+                    label = 'Stock Used';
+                  } else if (type == 'material_request') {
+                    icon = Icons.shopping_cart_outlined;
+                    color = Colors.orange.shade700;
+                    label = 'Requisition';
+                  }
+
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: isDark ? 0.12 : 0.06),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: color.withValues(alpha: 0.25)),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(icon, size: 16, color: color),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                label.toUpperCase(),
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: color,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                actionMap['summary']?.toString() ??
+                                    actionMap['title']?.toString() ??
+                                    actionMap['item_name']?.toString() ??
+                                    type,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: isDark ? Colors.white : Colors.black87,
+                                ),
+                              ),
+                              if (actionMap['project_name'] != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Text(
+                                    actionMap['project_name'].toString(),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: isDark ? Colors.white60 : Colors.black54,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+
+                // Actions when pending
+                if (msg.isPending) ...[
+                  const SizedBox(height: 14),
+                  const Divider(height: 1),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () {
+                          ref.read(assistantProvider.notifier).cancelAction(msg.id);
+                        },
+                        child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+                      ),
+                      const SizedBox(width: 8),
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.green.shade600,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        onPressed: () async {
+                          final success = await ref
+                              .read(assistantProvider.notifier)
+                              .executeAction(msg.id);
+                          if (success && context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('✅ Successfully recorded all ${actions.length} actions!'),
+                                duration: const Duration(seconds: 3),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.check_circle_outline, size: 16),
+                        label: Text(
+                          'Confirm & Execute All (${actions.length})',
                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                         ),
                       ),
@@ -871,6 +1142,16 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                 ),
               ),
             ),
+          ),
+          const SizedBox(width: 8),
+          VoiceHoldToSpeakButton(
+            size: 44,
+            onRecordingComplete: (filePath) async {
+              final res = await ref.read(assistantProvider.notifier).sendVoiceMessage(filePath);
+              if (res != null) {
+                _scrollToBottom();
+              }
+            },
           ),
           const SizedBox(width: 8),
           IconButton.filled(

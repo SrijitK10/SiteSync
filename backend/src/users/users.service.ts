@@ -2,10 +2,12 @@ import {
   Injectable,
   NotFoundException,
   ConflictException,
+  BadRequestException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { randomUUID } from 'crypto';
+import * as bcrypt from 'bcrypt';
 import { User, UserDocument } from './entities/user.entity';
 import { buildIdFilter, toCleanObject, toCleanObjects } from '../common/mongo-id.util';
 
@@ -234,11 +236,19 @@ export class UsersService {
     roles: string[],
     excludeUserId?: string,
     projectId?: string,
+    preferenceKey?: 'instant_critical' | 'daily_digest',
   ): Promise<string[]> {
     const query: any = {
       role: { $in: roles },
       fcm_token: { $ne: null },
     };
+
+    if (preferenceKey) {
+      query.$or = [
+        { [`notification_preferences.${preferenceKey}`]: { $ne: false } },
+        { notification_preferences: { $exists: false } },
+      ];
+    }
 
     if (excludeUserId) {
       query.id = { $ne: excludeUserId };
@@ -249,5 +259,63 @@ export class UsersService {
 
     const users = await this.userModel.find(query).select('fcm_token').lean().exec();
     return users.map(u => u.fcm_token).filter(Boolean);
+  }
+
+  async updateNotificationPreferences(
+    userId: string,
+    prefs: { instant_critical?: boolean; daily_digest?: boolean },
+  ): Promise<User> {
+    const updateFields: any = {};
+    if (prefs.instant_critical !== undefined) {
+      updateFields['notification_preferences.instant_critical'] = prefs.instant_critical;
+    }
+    if (prefs.daily_digest !== undefined) {
+      updateFields['notification_preferences.daily_digest'] = prefs.daily_digest;
+    }
+
+    const user = await this.userModel.findOneAndUpdate(
+      buildIdFilter(userId),
+      { $set: updateFields },
+      { returnDocument: 'after' },
+    ).exec();
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    return toCleanObject(user);
+  }
+
+  async setAdminPin(userId: string, pin: string): Promise<{ success: boolean; message: string }> {
+    if (!pin || !/^\d{4}$/.test(pin.trim())) {
+      throw new BadRequestException('PIN must be exactly 4 digits');
+    }
+    const hash = await bcrypt.hash(pin.trim(), 10);
+    const updated = await this.userModel.findOneAndUpdate(
+      buildIdFilter(userId),
+      { $set: { admin_pin_hash: hash } },
+      { returnDocument: 'after' },
+    ).exec();
+    if (!updated) throw new NotFoundException('User not found');
+    return { success: true, message: 'Admin PIN set successfully' };
+  }
+
+  async verifyAdminPin(userId: string, pin: string): Promise<boolean> {
+    if (!pin) return false;
+    const user = await this.userModel
+      .findOne(buildIdFilter(userId))
+      .select('+admin_pin_hash')
+      .lean()
+      .exec();
+    if (!user || !user.admin_pin_hash) return false;
+    return bcrypt.compare(pin.trim(), user.admin_pin_hash);
+  }
+
+  async hasAdminPin(userId: string): Promise<boolean> {
+    const user = await this.userModel
+      .findOne(buildIdFilter(userId))
+      .select('+admin_pin_hash')
+      .lean()
+      .exec();
+    return !!(user && user.admin_pin_hash);
   }
 }

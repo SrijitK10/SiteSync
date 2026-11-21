@@ -3,13 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_button.dart';
-import '../widgets/app_text_field.dart';
 import '../state/projects_provider.dart';
 import '../state/auth_provider.dart';
 import '../services/api_client.dart';
 import '../services/platform_utils.dart';
 import '../l10n/app_localizations.dart';
 import '../state/unread_tracker_provider.dart';
+import '../widgets/blueprint_wizard_dialog.dart';
+import '../widgets/pin_delete_dialog.dart';
 
 class ProjectsScreen extends ConsumerStatefulWidget {
   const ProjectsScreen({super.key});
@@ -21,6 +22,7 @@ class ProjectsScreen extends ConsumerStatefulWidget {
 class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  int _selectedTab = 0; // 0 = Active, 1 = Archived
 
   @override
   void dispose() {
@@ -28,48 +30,40 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
     super.dispose();
   }
 
+  Future<void> _toggleArchive(
+    BuildContext context,
+    WidgetRef ref,
+    String projectId,
+    bool archive,
+  ) async {
+    try {
+      await apiClient.patch('/projects/$projectId/archive', data: {'archive': archive});
+      ref.invalidate(projectsProvider);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              archive ? 'Project moved to Archived tab.' : 'Project restored to Active list.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to update project: ${extractErrorMessage(e)}')),
+        );
+      }
+    }
+  }
+
   Future<void> _confirmDelete(
     BuildContext context,
     WidgetRef ref,
     String projectId,
+    String projectName,
   ) async {
-    final l = AppLocalizations.of(context)!;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.surface,
-        title: Text(l.deleteProject, style: AppTheme.heading),
-        content: Text(l.deleteProjectWarning),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(l.cancel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l.delete, style: const TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true) {
-      try {
-        await apiClient.delete('/projects/$projectId');
-        ref.invalidate(projectsProvider);
-        if (context.mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(l.projectDeletedSuccess)));
-        }
-      } catch (e) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Failed to delete project: $e')),
-          );
-        }
-      }
-    }
+    await PinDeleteDialog.show(context, projectId: projectId, projectName: projectName);
   }
 
   void _showChangePasswordDialog(BuildContext context, WidgetRef ref) {
@@ -210,91 +204,6 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
     );
   }
 
-  void _showAddProjectBottomSheet(BuildContext context, WidgetRef ref) {
-    final nameController = TextEditingController();
-    final locationController = TextEditingController();
-    bool isSubmitting = false;
-    final l = AppLocalizations.of(context)!;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppTheme.background,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (bottomSheetContext) {
-        return StatefulBuilder(
-          builder: (context, setState) {
-            return Padding(
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom,
-                left: 24,
-                right: 24,
-                top: 24,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(l.createProject, style: AppTheme.heading),
-                  const SizedBox(height: 16),
-                  AppTextField(
-                    label: l.projectName,
-                    hint: l.projectNameHint,
-                    controller: nameController,
-                  ),
-                  const SizedBox(height: 16),
-                  AppTextField(
-                    label: l.projectLocation,
-                    hint: l.projectLocationHint,
-                    controller: locationController,
-                  ),
-                  const SizedBox(height: 32),
-                  isSubmitting
-                      ? const CircularProgressIndicator()
-                      : AppButton(
-                          text: l.commitToDatabase,
-                          onPressed: () async {
-                            if (nameController.text.trim().isEmpty) return;
-
-                            setState(() => isSubmitting = true);
-                            try {
-                              await apiClient.post(
-                                '/projects',
-                                data: {
-                                  'name': nameController.text.trim(),
-                                  'location': locationController.text.trim(),
-                                  'status': 'active',
-                                },
-                              );
-
-                              ref.invalidate(projectsProvider);
-                              if (context.mounted) Navigator.pop(context);
-                            } catch (e) {
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text('Error adding project: $e'),
-                                  ),
-                                );
-                              }
-                            } finally {
-                              if (context.mounted) {
-                                setState(() => isSubmitting = false);
-                              }
-                            }
-                          },
-                        ),
-                  const SizedBox(height: 24),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
   List<Map<String, dynamic>> _filterProjects(
     List<Map<String, dynamic>> projects,
   ) {
@@ -412,7 +321,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                   if (canManageProjects) ...[
                     const SizedBox(width: 12),
                     FilledButton.icon(
-                      onPressed: () => _showAddProjectBottomSheet(context, ref),
+                      onPressed: () => BlueprintWizardDialog.show(context),
                       icon: const Icon(Icons.add),
                       label: Text(l.createProject),
                     ),
@@ -506,9 +415,10 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
     final projectsAsync = ref.watch(projectsProvider);
     final user = ref.watch(authProvider).currentUser;
     final canManageProjects = user != null && user.role.isAdmin;
-    final canViewDashboard = user != null && user.role.canEdit;
     final l = AppLocalizations.of(context)!;
     final showPasswordActions = usesPasswordAuth;
+
+    final isMobile = !isWindowsDesktop && MediaQuery.of(context).size.width <= 600;
 
     return Scaffold(
       backgroundColor: isWindowsDesktop ? Colors.transparent : AppTheme.background,
@@ -517,31 +427,42 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
             ? Colors.transparent
             : AppTheme.surface,
         centerTitle: false,
-        toolbarHeight: 72,
-        titleSpacing: isWindowsDesktop ? 24 : null,
-        title: Image.asset('assets/images/rppl.png', height: 56),
+        toolbarHeight: isWindowsDesktop ? 72 : kToolbarHeight,
+        titleSpacing: isWindowsDesktop ? 24 : 16,
+        title: Image.asset(
+          'assets/images/rppl.png',
+          height: isWindowsDesktop ? 52 : 36,
+          fit: BoxFit.contain,
+        ),
         actions: [
           if (canManageProjects)
             IconButton(
               icon: const Icon(Icons.add_circle_outline),
               tooltip: l.createProject,
-              onPressed: () => _showAddProjectBottomSheet(context, ref),
+              padding: isMobile ? const EdgeInsets.all(8) : null,
+              constraints: isMobile ? const BoxConstraints() : null,
+              onPressed: () => BlueprintWizardDialog.show(context),
             ),
           if (canManageProjects)
             IconButton(
               icon: const Icon(Icons.people),
               tooltip: l.manageUsers,
+              padding: isMobile ? const EdgeInsets.all(8) : null,
+              constraints: isMobile ? const BoxConstraints() : null,
               onPressed: () => context.push('/users'),
             ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: l.refresh,
+            padding: isMobile ? const EdgeInsets.all(8) : null,
+            constraints: isMobile ? const BoxConstraints() : null,
             onPressed: () {
               ref.read(authProvider.notifier).refreshCurrentUser();
               ref.invalidate(projectsProvider);
             },
           ),
           PopupMenuButton<String>(
+            padding: isMobile ? const EdgeInsets.all(8) : const EdgeInsets.all(12),
             onSelected: (value) async {
               if (value == 'change_password') {
                 _showChangePasswordDialog(context, ref);
@@ -607,6 +528,26 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                   textAlign: TextAlign.center,
                   style: AppTheme.body,
                 ),
+                const SizedBox(height: 20),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    ElevatedButton.icon(
+                      onPressed: () => ref.read(projectsProvider.notifier).refresh(),
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Retry'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await ref.read(authProvider.notifier).logout();
+                      },
+                      icon: const Icon(Icons.logout),
+                      label: const Text('Sign Out & Re-login'),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -655,12 +596,19 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                                       'name': filteredProjects[index]['name'],
                                       'location':
                                           filteredProjects[index]['location'],
+                                      'accent_color':
+                                          filteredProjects[index]['accent_color'],
                                     },
                                   ),
+                                  onArchive: () {
+                                    final isArchived = (filteredProjects[index]['status'] ?? 'active') == 'archived';
+                                    _toggleArchive(context, ref, filteredProjects[index]['id'].toString(), !isArchived);
+                                  },
                                   onDelete: () => _confirmDelete(
                                     context,
                                     ref,
                                     filteredProjects[index]['id'].toString(),
+                                    filteredProjects[index]['name'] ?? 'Project',
                                   ),
                                 ),
                               ),
@@ -675,20 +623,30 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
           if (projects.isEmpty) {
             return Center(child: Text(l.noProjectsFound));
           }
+
+          final activeCount = projects.where((p) => (p['status'] ?? 'active') != 'archived').length;
+          final archivedCount = projects.where((p) => (p['status'] ?? 'active') == 'archived').length;
+
           Widget buildProjectCard(Map<String, dynamic> p) {
+            final accentColor = AppTheme.colorFromHex(p['accent_color']);
+            final isArchived = (p['status'] ?? 'active') == 'archived';
+
             return GestureDetector(
               onTap: () => context.push(
                 '/projects/${p['id']}',
-                extra: {'name': p['name'], 'location': p['location']},
+                extra: {
+                  'name': p['name'],
+                  'location': p['location'],
+                  'accent_color': p['accent_color'],
+                },
               ),
               child: Stack(
                 clipBehavior: Clip.none,
                 children: [
                   Container(
-                    padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
                       color: AppTheme.surface,
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(14),
                       boxShadow: [
                         BoxShadow(
                           color: Colors.black.withAlpha(10),
@@ -700,48 +658,86 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                p['name'] ?? l.untitled,
-                                style: AppTheme.heading.copyWith(fontSize: 18),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (canManageProjects)
-                              GestureDetector(
-                                onTap: () => _confirmDelete(
-                                  context,
-                                  ref,
-                                  p['id'].toString(),
-                                ),
-                                child: Icon(
-                                  Icons.delete_outline,
-                                  size: 20,
-                                  color: AppTheme.textSecondary,
-                                ),
-                              ),
-                          ],
+                        Container(
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: accentColor,
+                            borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
+                          ),
                         ),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.location_on,
-                              size: 16,
-                              color: AppTheme.textSecondary,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              p['location'] ?? '',
-                              style: AppTheme.body.copyWith(
-                                color: AppTheme.textSecondary,
+                        Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      p['name'] ?? l.untitled,
+                                      style: AppTheme.heading.copyWith(fontSize: 18),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  if (canManageProjects)
+                                    PopupMenuButton<String>(
+                                      icon: Icon(Icons.more_vert, size: 20, color: AppTheme.textSecondary),
+                                      onSelected: (val) {
+                                        if (val == 'archive') {
+                                          _toggleArchive(context, ref, p['id'].toString(), !isArchived);
+                                        } else if (val == 'delete') {
+                                          _confirmDelete(context, ref, p['id'].toString(), p['name'] ?? 'Project');
+                                        }
+                                      },
+                                      itemBuilder: (_) => [
+                                        PopupMenuItem(
+                                          value: 'archive',
+                                          child: Row(
+                                            children: [
+                                              Icon(isArchived ? Icons.unarchive_outlined : Icons.archive_outlined, size: 18),
+                                              const SizedBox(width: 8),
+                                              Text(isArchived ? 'Restore to Active' : 'Archive Project'),
+                                            ],
+                                          ),
+                                        ),
+                                        const PopupMenuItem(
+                                          value: 'delete',
+                                          child: Row(
+                                            children: [
+                                              Icon(Icons.delete_outline, color: Colors.red, size: 18),
+                                              SizedBox(width: 8),
+                                              Text('Permanent Delete', style: TextStyle(color: Colors.red)),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                ],
                               ),
-                            ),
-                          ],
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Icon(
+                                    Icons.location_on,
+                                    size: 16,
+                                    color: AppTheme.textSecondary,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    child: Text(
+                                      p['location'] ?? '',
+                                      style: AppTheme.body.copyWith(
+                                        color: AppTheme.textSecondary,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                     ),
@@ -790,31 +786,78 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
           }
 
           final bottomPadding = MediaQuery.of(context).padding.bottom;
-          return LayoutBuilder(
-            builder: (context, constraints) {
-              if (constraints.maxWidth > 600) {
-                return GridView.builder(
-                  padding: EdgeInsets.fromLTRB(24, 24, 24, 24 + bottomPadding),
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 380,
-                    mainAxisSpacing: 16,
-                    crossAxisSpacing: 16,
-                    mainAxisExtent: 110,
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      ChoiceChip(
+                        avatar: Icon(Icons.domain_rounded, size: 16, color: _selectedTab == 0 ? Colors.white : AppTheme.textSecondary),
+                        label: Text('Active ($activeCount)'),
+                        selected: _selectedTab == 0,
+                        selectedColor: AppTheme.primary,
+                        labelStyle: TextStyle(
+                          color: _selectedTab == 0 ? Colors.white : AppTheme.textPrimary,
+                          fontWeight: _selectedTab == 0 ? FontWeight.bold : FontWeight.normal,
+                          fontSize: 12,
+                        ),
+                        onSelected: (_) => setState(() => _selectedTab = 0),
+                      ),
+                      const SizedBox(width: 8),
+                      ChoiceChip(
+                        avatar: Icon(Icons.archive_outlined, size: 16, color: _selectedTab == 1 ? Colors.white : AppTheme.textSecondary),
+                        label: Text('Archived ($archivedCount)'),
+                        selected: _selectedTab == 1,
+                        selectedColor: AppTheme.primary,
+                        labelStyle: TextStyle(
+                          color: _selectedTab == 1 ? Colors.white : AppTheme.textPrimary,
+                          fontWeight: _selectedTab == 1 ? FontWeight.bold : FontWeight.normal,
+                          fontSize: 12,
+                        ),
+                        onSelected: (_) => setState(() => _selectedTab = 1),
+                      ),
+                    ],
                   ),
-                  itemCount: filteredProjects.length,
-                  itemBuilder: (context, index) =>
-                      buildProjectCard(filteredProjects[index]),
-                );
-              }
-              return ListView.separated(
-                padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + bottomPadding),
-                itemCount: filteredProjects.length,
-                separatorBuilder: (context, index) =>
-                    const SizedBox(height: 12),
-                itemBuilder: (context, index) =>
-                    buildProjectCard(filteredProjects[index]),
-              );
-            },
+                ),
+              ),
+              Expanded(
+                child: filteredProjects.isEmpty
+                    ? Center(
+                        child: Text(
+                          _selectedTab == 1 ? 'No archived projects found' : l.noProjectsFound,
+                        ),
+                      )
+                    : LayoutBuilder(
+                        builder: (context, constraints) {
+                          if (constraints.maxWidth > 600) {
+                            return GridView.builder(
+                              padding: EdgeInsets.fromLTRB(24, 16, 24, 24 + bottomPadding),
+                              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                                maxCrossAxisExtent: 380,
+                                mainAxisSpacing: 16,
+                                crossAxisSpacing: 16,
+                                mainAxisExtent: 110,
+                              ),
+                              itemCount: filteredProjects.length,
+                              itemBuilder: (context, index) =>
+                                  buildProjectCard(filteredProjects[index]),
+                            );
+                          }
+                          return ListView.separated(
+                            padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomPadding),
+                            itemCount: filteredProjects.length,
+                            separatorBuilder: (context, index) =>
+                                const SizedBox(height: 12),
+                            itemBuilder: (context, index) =>
+                                buildProjectCard(filteredProjects[index]),
+                          );
+                        },
+                      ),
+              ),
+            ],
           );
         },
       ),
@@ -826,32 +869,23 @@ class _DesktopMetricPill extends StatelessWidget {
   const _DesktopMetricPill({
     required this.icon,
     required this.label,
-    this.iconColor,
-    this.textColor,
-    this.backgroundColor,
-    this.borderColor,
   });
 
   final IconData icon;
   final String label;
-  final Color? iconColor;
-  final Color? textColor;
-  final Color? backgroundColor;
-  final Color? borderColor;
 
   @override
   Widget build(BuildContext context) {
-    final resolvedIconColor = iconColor ?? Theme.of(context).colorScheme.primary;
-    final resolvedTextColor = textColor ?? AppTheme.textPrimary;
+    final resolvedIconColor = Theme.of(context).colorScheme.primary;
+    final resolvedTextColor = AppTheme.textPrimary;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: backgroundColor ??
-            Theme.of(context).colorScheme.surface.withValues(alpha: 0.6),
+        color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.6),
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
-          color: borderColor ?? Colors.white.withValues(alpha: 0.1),
+          color: Colors.white.withValues(alpha: 0.1),
         ),
       ),
       child: Row(
@@ -915,12 +949,14 @@ class _DesktopProjectCard extends ConsumerStatefulWidget {
     required this.canManageProjects,
     required this.onOpen,
     required this.onDelete,
+    required this.onArchive,
   });
 
   final Map<String, dynamic> project;
   final bool canManageProjects;
   final VoidCallback onOpen;
   final VoidCallback onDelete;
+  final VoidCallback onArchive;
 
   @override
   ConsumerState<_DesktopProjectCard> createState() =>
@@ -934,11 +970,11 @@ class _DesktopProjectCardState extends ConsumerState<_DesktopProjectCard> {
   Widget build(BuildContext context) {
     final projectId = widget.project['id']?.toString() ?? '';
     final unreadCountAsync = ref.watch(projectUnreadCountProvider(projectId));
-    final unreadCount = unreadCountAsync.asData?.value ?? 0;
     final name = (widget.project['name'] ?? 'Untitled').toString();
     final location = (widget.project['location'] ?? '').toString();
+    final accentColor = AppTheme.colorFromHex(widget.project['accent_color']);
+    final isArchived = (widget.project['status'] ?? 'active') == 'archived';
     final primary = Theme.of(context).colorScheme.primary;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
@@ -956,173 +992,145 @@ class _DesktopProjectCardState extends ConsumerState<_DesktopProjectCard> {
           child: InkWell(
             borderRadius: BorderRadius.circular(28),
             onTap: widget.onOpen,
-            child: Padding(
-              padding: const EdgeInsets.all(22),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Column(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Top accent strip
+                Container(
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: accentColor,
+                    borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+                  ),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(22, 16, 22, 22),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.displayLarge?.copyWith(
-                                fontSize: 22,
-                                fontWeight: FontWeight.w700,
-                                height: 1.2,
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    name,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context).textTheme.displayLarge?.copyWith(
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w700,
+                                      height: 1.2,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    location.isEmpty ? 'Location not added yet' : location,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTheme.body.copyWith(
+                                      color: AppTheme.textSecondary,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            const SizedBox(height: 8),
-                            Text(
-                              location.isEmpty ? 'Location not added yet' : location,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTheme.body.copyWith(
-                                color: AppTheme.textSecondary,
+                            if (widget.canManageProjects)
+                              PopupMenuButton<String>(
+                                icon: const Icon(Icons.more_vert_rounded),
+                                tooltip: 'Project actions',
+                                onSelected: (val) {
+                                  if (val == 'archive') {
+                                    widget.onArchive();
+                                  } else if (val == 'delete') {
+                                    widget.onDelete();
+                                  }
+                                },
+                                itemBuilder: (_) => [
+                                  PopupMenuItem(
+                                    value: 'archive',
+                                    child: Row(
+                                      children: [
+                                        Icon(isArchived ? Icons.unarchive_outlined : Icons.archive_outlined, size: 18),
+                                        const SizedBox(width: 8),
+                                        Text(isArchived ? 'Restore to Active' : 'Archive Project'),
+                                      ],
+                                    ),
+                                  ),
+                                  const PopupMenuItem(
+                                    value: 'delete',
+                                    child: Row(
+                                      children: [
+                                        Icon(Icons.delete_outline, color: Colors.red, size: 18),
+                                        SizedBox(width: 8),
+                                        Text('Permanent Delete', style: TextStyle(color: Colors.red)),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                        const Spacer(),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: unreadCountAsync.when(
+                                data: (count) {
+                                  final label = count <= 0
+                                      ? 'All caught up'
+                                      : count == 1
+                                      ? '1 unread update'
+                                      : '$count unread updates';
+                                  return Text(
+                                    label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTheme.body.copyWith(
+                                      color: count > 0
+                                          ? const Color(0xFFD94B4B)
+                                          : AppTheme.textSecondary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  );
+                                },
+                                loading: () => Text(
+                                  'Checking updates...',
+                                  style: AppTheme.body.copyWith(
+                                    color: AppTheme.textSecondary,
+                                  ),
+                                ),
+                                error: (_, _) => const SizedBox.shrink(),
+                              ),
+                            ),
+                            Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: primary.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Icon(
+                                Icons.arrow_forward_rounded,
+                                size: 18,
+                                color: primary,
                               ),
                             ),
                           ],
                         ),
-                      ),
-                      if (widget.canManageProjects)
-                        IconButton(
-                          tooltip: 'Delete project',
-                          onPressed: widget.onDelete,
-                          icon: const Icon(Icons.delete_outline_rounded),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
-                  const Spacer(),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: unreadCountAsync.when(
-                          data: (count) {
-                            final label = count <= 0
-                                ? 'All caught up'
-                                : count == 1
-                                ? '1 unread update'
-                                : '$count unread updates';
-                            return Text(
-                              label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTheme.body.copyWith(
-                                color: count > 0
-                                    ? const Color(0xFFD94B4B)
-                                    : AppTheme.textSecondary,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            );
-                          },
-                          loading: () => Text(
-                            'Checking updates…',
-                            style: AppTheme.body.copyWith(
-                              color: AppTheme.textSecondary,
-                            ),
-                          ),
-                          error: (_, _) => Text(
-                            'Open project',
-                            style: AppTheme.body.copyWith(
-                              color: AppTheme.textSecondary,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Open project',
-                        style: AppTheme.body.copyWith(
-                          color: primary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Icon(
-                        Icons.arrow_outward_rounded,
-                        size: 18,
-                        color: primary,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
       ),
-    ));
-  }
-}
-
-class _DesktopUnreadPill extends StatelessWidget {
-  const _DesktopUnreadPill({required this.unreadCountAsync});
-
-  final AsyncValue<int> unreadCountAsync;
-
-  @override
-  Widget build(BuildContext context) {
-    return unreadCountAsync.when(
-      data: (count) {
-        if (count <= 0) {
-          return _DesktopMetricPill(
-            icon: Icons.check_circle_outline_rounded,
-            label: 'All caught up',
-          );
-        }
-
-        return _DesktopMetricPill(
-          icon: Icons.notifications_active_outlined,
-          label: count > 99 ? '99+ unread' : '$count unread',
-          iconColor: const Color(0xFFD94B4B),
-          textColor: const Color(0xFFD94B4B),
-          backgroundColor: const Color(0xFFD94B4B).withAlpha(22),
-          borderColor: const Color(0xFFD94B4B).withAlpha(56),
-        );
-      },
-      loading: () => _DesktopMetricPill(
-        icon: Icons.sync_rounded,
-        label: 'Checking updates',
-      ),
-      error: (_, _) => _DesktopMetricPill(
-        icon: Icons.workspaces_outline,
-        label: 'Project ready',
-      ),
-    );
-  }
-}
-
-class _DesktopUnreadBadge extends StatelessWidget {
-  const _DesktopUnreadBadge({required this.count});
-
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    final label = count > 99 ? '99+' : count.toString();
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      constraints: const BoxConstraints(minWidth: 34, minHeight: 30),
-      decoration: BoxDecoration(
-        color: const Color(0xFFD94B4B),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      alignment: Alignment.center,
-      child: Text(
-        label,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
+    ),
+  );
   }
 }

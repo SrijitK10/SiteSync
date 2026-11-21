@@ -30,6 +30,16 @@ export class AttendanceController {
     return this.attendanceService.findAllByProject(projectId, range, startDate, endDate, contractorName);
   }
 
+  @Get('contractors-rollup')
+  @Roles('admin', 'super_admin')
+  getContractorRollup(
+    @Query('range') range?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+  ) {
+    return this.attendanceService.getContractorRollup(range, startDate, endDate);
+  }
+
   @Delete(':id')
   @Roles('admin', 'super_admin')
   remove(@Param('id') id: string) {

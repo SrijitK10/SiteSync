@@ -7,6 +7,9 @@ export type AssistantMessageDocument = AssistantMessage & Document;
 export enum AssistantIntent {
   TASK = 'task',
   ATTENDANCE = 'attendance',
+  MATERIAL_CONSUMED = 'material_consumed',
+  MATERIAL_REQUEST = 'material_request',
+  MULTI_ACTION = 'multi_action',
   CLARIFICATION = 'clarification',
   UNKNOWN = 'unknown',
 }

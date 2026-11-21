@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, UseGuards, Query } from '@nestjs/common';
+import { Controller, Get, Post, Body, Patch, Param, Delete, UseGuards, Query, Request } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { FlatsService } from './flats.service';
 import { RolesGuard } from '../auth/roles.guard';
@@ -18,8 +18,28 @@ export class FlatsController {
 
   @Post()
   @Roles('admin', 'super_admin', 'site_manager')
-  create(@Body() body: { projectId: string; flat_number: string }) {
-    return this.flatsService.create(body.projectId, body.flat_number);
+  create(@Body() body: { projectId: string; flat_number: string; category?: string }) {
+    return this.flatsService.create(body.projectId, body.flat_number, body.category);
+  }
+
+  @Post(':id/replicate-tasks')
+  @Roles('admin', 'super_admin', 'site_manager')
+  replicateTasks(
+    @Param('id') id: string,
+    @Body('targetFlatIds') targetFlatIds: string[],
+    @Request() req: any,
+  ) {
+    return this.flatsService.replicateTasksToFlats(
+      id,
+      targetFlatIds,
+      req.user?.userId || req.user?.id,
+    );
+  }
+
+  @Post('seed-common-areas')
+  @Roles('admin', 'super_admin', 'site_manager')
+  seedCommonAreas(@Body() body: { projectId: string }) {
+    return this.flatsService.seedCommonAreas(body.projectId);
   }
 
   @Patch(':id')

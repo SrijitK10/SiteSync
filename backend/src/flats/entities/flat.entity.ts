@@ -34,6 +34,9 @@ export class Flat {
   @Prop({ default: false })
   is_completed: boolean;
 
+  @Prop({ type: String, default: 'flat' })
+  category: string; // 'flat' | 'common_area'
+
   @Prop({ type: String, required: true, index: true })
   project_id: string;
 

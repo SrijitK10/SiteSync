@@ -43,11 +43,30 @@ export class User {
   @Prop({ select: false })
   password_hash: string;
 
+  @Prop({ select: false })
+  admin_pin_hash: string;
+
+  @Prop({ type: String, enum: ['en', 'hi', 'bn'], default: 'en' })
+  preferred_lang: string;
+
   @Prop()
   fcm_token: string;
 
   @Prop({ default: 'viewer' })
   role: string; // super_admin, admin, site_manager, viewer
+
+  @Prop({
+    type: {
+      instant_critical: { type: Boolean, default: true },
+      daily_digest: { type: Boolean, default: true },
+    },
+    default: () => ({ instant_critical: true, daily_digest: true }),
+    _id: false,
+  })
+  notification_preferences: {
+    instant_critical: boolean;
+    daily_digest: boolean;
+  };
 
   created_at: Date;
 }

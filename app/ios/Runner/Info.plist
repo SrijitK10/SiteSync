@@ -4,6 +4,10 @@
 <dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>SiteSync uses your location to verify site geofencing and prevent logging data for the wrong construction project.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>SiteSync uses your microphone to record optional audio captions for site progress photos.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleLocalizations</key>

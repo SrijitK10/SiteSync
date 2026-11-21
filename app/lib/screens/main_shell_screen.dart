@@ -20,10 +20,12 @@ class MainShellScreen extends ConsumerWidget {
 
     final location = GoRouterState.of(context).uri.path;
     int currentIndex = 0;
-    if (location.startsWith('/dashboard')) {
+    if (location.startsWith('/my-tasks')) {
       currentIndex = 1;
-    } else if (location.startsWith('/assistant')) {
+    } else if (location.startsWith('/dashboard')) {
       currentIndex = 2;
+    } else if (location.startsWith('/assistant')) {
+      currentIndex = 3;
     }
 
     final user = ref.watch(authProvider).currentUser;
@@ -65,8 +67,9 @@ class MainShellScreen extends ConsumerWidget {
                   selectedIndex: currentIndex,
                   onDestinationSelected: (index) {
                     if (index == 0) context.go('/projects');
-                    if (index == 1) context.go('/dashboard');
-                    if (index == 2) context.go('/assistant');
+                    if (index == 1) context.go('/my-tasks');
+                    if (index == 2) context.go('/dashboard');
+                    if (index == 3) context.go('/assistant');
                   },
                   labelType: NavigationRailLabelType.all,
                   backgroundColor: Colors.transparent,
@@ -96,6 +99,17 @@ class MainShellScreen extends ConsumerWidget {
                     ),
                     NavigationRailDestination(
                       icon: DrawnAppIcon(
+                        kind: DrawnAppIconKind.tasks,
+                        color: unselectedColor,
+                      ),
+                      selectedIcon: DrawnAppIcon(
+                        kind: DrawnAppIconKind.tasks,
+                        color: selectedColor,
+                      ),
+                      label: const Text('My Tasks'),
+                    ),
+                    NavigationRailDestination(
+                      icon: DrawnAppIcon(
                         kind: DrawnAppIconKind.dashboard,
                         color: unselectedColor,
                       ),
@@ -122,8 +136,9 @@ class MainShellScreen extends ConsumerWidget {
                 selectedIndex: currentIndex,
                 onDestinationSelected: (index) {
                   if (index == 0) context.go('/projects');
-                  if (index == 1) context.go('/dashboard');
-                  if (index == 2) context.go('/assistant');
+                  if (index == 1) context.go('/my-tasks');
+                  if (index == 2) context.go('/dashboard');
+                  if (index == 3) context.go('/assistant');
                 },
                 labelType: NavigationRailLabelType.all,
                 backgroundColor: bgColor,
@@ -150,6 +165,17 @@ class MainShellScreen extends ConsumerWidget {
                       color: selectedColor,
                     ),
                     label: const Text('Projects'),
+                  ),
+                  NavigationRailDestination(
+                    icon: DrawnAppIcon(
+                      kind: DrawnAppIconKind.tasks,
+                      color: unselectedColor,
+                    ),
+                    selectedIcon: DrawnAppIcon(
+                      kind: DrawnAppIconKind.tasks,
+                      color: selectedColor,
+                    ),
+                    label: const Text('My Tasks'),
                   ),
                   NavigationRailDestination(
                     icon: DrawnAppIcon(
@@ -196,8 +222,9 @@ class MainShellScreen extends ConsumerWidget {
         currentIndex: currentIndex,
         onTap: (index) {
           if (index == 0 && currentIndex != 0) context.go('/projects');
-          if (index == 1 && currentIndex != 1) context.go('/dashboard');
-          if (index == 2 && currentIndex != 2) context.go('/assistant');
+          if (index == 1 && currentIndex != 1) context.go('/my-tasks');
+          if (index == 2 && currentIndex != 2) context.go('/dashboard');
+          if (index == 3 && currentIndex != 3) context.go('/assistant');
         },
         selectedItemColor: selectedColor,
         unselectedItemColor: unselectedColor,
@@ -214,6 +241,17 @@ class MainShellScreen extends ConsumerWidget {
               color: selectedColor,
             ),
             label: 'Projects',
+          ),
+          BottomNavigationBarItem(
+            icon: DrawnAppIcon(
+              kind: DrawnAppIconKind.tasks,
+              color: unselectedColor,
+            ),
+            activeIcon: DrawnAppIcon(
+              kind: DrawnAppIconKind.tasks,
+              color: selectedColor,
+            ),
+            label: 'My Tasks',
           ),
           BottomNavigationBarItem(
             icon: DrawnAppIcon(

@@ -244,7 +244,6 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
 
     if (isWindowsDesktop) {
       return DesktopAuthShell(
-        eyebrow: 'Create account',
         title: 'Set up your desktop access',
         subtitle:
             'Create a Windows-ready account experience with clearer input flows, stronger validation hierarchy, and less visual noise.',

@@ -17,7 +17,7 @@ class DesktopAuthHighlight {
 class DesktopAuthShell extends StatelessWidget {
   const DesktopAuthShell({
     super.key,
-    required this.eyebrow,
+    this.eyebrow,
     required this.title,
     required this.subtitle,
     required this.panelTitle,
@@ -28,7 +28,7 @@ class DesktopAuthShell extends StatelessWidget {
     this.footer,
   });
 
-  final String eyebrow;
+  final String? eyebrow;
   final String title;
   final String subtitle;
   final String panelTitle;
@@ -46,33 +46,11 @@ class DesktopAuthShell extends StatelessWidget {
         decoration: BoxDecoration(
           gradient: AppTheme.windowBackdropGradient(context),
         ),
-        child: Stack(
-          children: [
-            Positioned(
-              left: -120,
-              top: -120,
-              child: _GlowOrb(
-                size: 320,
-                color: Theme.of(
-                  context,
-                ).colorScheme.primary.withValues(alpha: 0.14),
-              ),
-            ),
-            Positioned(
-              right: -80,
-              bottom: -100,
-              child: _GlowOrb(
-                size: 280,
-                color: Theme.of(
-                  context,
-                ).colorScheme.secondary.withValues(alpha: 0.16),
-              ),
-            ),
-            SafeArea(
-              child: Center(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(28),
-                  child: ConstrainedBox(
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(28),
+              child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1240),
                     child: LayoutBuilder(
                       builder: (context, constraints) {
@@ -110,10 +88,8 @@ class DesktopAuthShell extends StatelessWidget {
                 ),
               ),
             ),
-          ],
-        ),
-      ),
-    );
+          ),
+        );
   }
 
   Widget _buildHeroPanel(BuildContext context) {
@@ -228,15 +204,6 @@ class DesktopAuthShell extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            eyebrow.toUpperCase(),
-            style: AppTheme.label.copyWith(
-              color: Theme.of(context).colorScheme.primary,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.4,
-            ),
-          ),
-          const SizedBox(height: 16),
-          Text(
             title,
             style: Theme.of(context).textTheme.displayLarge?.copyWith(
               fontSize: 30,
@@ -313,23 +280,3 @@ class _HighlightCard extends StatelessWidget {
   }
 }
 
-class _GlowOrb extends StatelessWidget {
-  const _GlowOrb({required this.size, required this.color});
-
-  final double size;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: RadialGradient(colors: [color, color.withValues(alpha: 0)]),
-        ),
-      ),
-    );
-  }
-}

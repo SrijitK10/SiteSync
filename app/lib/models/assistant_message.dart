@@ -30,6 +30,13 @@ class AssistantMessage {
   bool get isCancelled => executionStatus == 'cancelled';
   bool get isTask => intent == 'task';
   bool get isAttendance => intent == 'attendance';
+  bool get isMaterialConsumed => intent == 'material_consumed';
+  bool get isMaterialRequest => intent == 'material_request';
+  bool get isMultiAction =>
+      intent == 'multi_action' ||
+      (parsedData['actions'] is List && (parsedData['actions'] as List).isNotEmpty);
+  List<dynamic> get actions =>
+      (parsedData['actions'] is List) ? (parsedData['actions'] as List<dynamic>) : [];
 
   factory AssistantMessage.fromJson(Map<String, dynamic> json) {
     return AssistantMessage(

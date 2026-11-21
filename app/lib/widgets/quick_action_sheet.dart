@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../services/platform_utils.dart';
 import '../theme/app_theme.dart';
 import '../state/projects_provider.dart';
+import '../state/assistant_provider.dart';
 import '../services/api_client.dart';
 import '../screens/attendance_screen.dart';
+import 'voice_hold_to_speak_button.dart';
 
 class QuickActionSheet extends ConsumerStatefulWidget {
   const QuickActionSheet({super.key});
@@ -73,6 +75,62 @@ class _QuickActionSheetState extends ConsumerState<QuickActionSheet> {
             Text('Quick Actions', style: AppTheme.heading.copyWith(fontSize: 20)),
           ],
           const SizedBox(height: 24),
+          // ── Hold-to-Speak AI Voice Assistant Banner ──
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: isDark
+                    ? [const Color(0xFF1E293B), const Color(0xFF0F172A)]
+                    : [Colors.teal.shade50, Colors.teal.shade100.withValues(alpha: 0.5)],
+              ),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.teal.withValues(alpha: 0.3)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.mic, size: 16, color: Colors.teal.shade700),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Voice Quick Log',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.teal.shade700,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Hold mic to log attendance, tasks, or materials in Bengali or English',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: isDark ? Colors.white : Colors.black87,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                VoiceHoldToSpeakButton(
+                  size: 48,
+                  onRecordingComplete: (filePath) async {
+                    Navigator.pop(context);
+                    await ref.read(assistantProvider.notifier).sendVoiceMessage(filePath);
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
           _buildActionCard(
             context: context,
             icon: Icons.assignment_add,

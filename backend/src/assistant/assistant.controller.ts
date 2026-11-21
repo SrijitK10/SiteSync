@@ -7,8 +7,12 @@ import {
   Query,
   Request,
   UseGuards,
+  UseInterceptors,
+  UploadedFile,
+  BadRequestException,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { AssistantService } from './assistant.service';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
@@ -32,6 +36,23 @@ export class AssistantController {
   }
 
   /**
+   * Send a voice recording (.m4a/.aac/.wav) to the AI Assistant
+   */
+  @Post('voice')
+  @UseInterceptors(FileInterceptor('audio', { limits: { fileSize: 25 * 1024 * 1024 } }))
+  async sendVoice(@UploadedFile() file: any, @Request() req: any) {
+    if (!file || !file.buffer) {
+      throw new BadRequestException('Audio file is required');
+    }
+    const user = {
+      id: req.user?.id || req.user?.userId || req.user?.sub,
+      name: req.user?.name,
+      role: req.user?.role,
+    };
+    return this.assistantService.processUserAudio(file.buffer, file.mimetype || 'audio/m4a', user);
+  }
+
+  /**
    * One-tap confirmation to commit the parsed task/attendance to DB
    */
   @Post('execute/:id')
@@ -49,6 +70,58 @@ export class AssistantController {
   @Post('cancel/:id')
   async cancelAction(@Param('id') id: string) {
     return this.assistantService.cancelMessage(id);
+  }
+
+  /**
+   * AI Construction Workflow & Milestone Generator Agent
+   */
+  @Post('workflow/generate')
+  @Roles('admin', 'super_admin', 'site_manager')
+  async generateWorkflow(
+    @Body() body: {
+      projectId: string;
+      targetScope?: 'full_project' | 'flat' | 'common_area';
+      flatId?: string;
+      areaName?: string;
+      prompt?: string;
+    },
+  ) {
+    return this.assistantService.generateWorkflowMilestones(body);
+  }
+
+  /**
+   * Apply generated milestones and subtasks into the project pipeline
+   */
+  @Post('workflow/apply')
+  @Roles('admin', 'super_admin', 'site_manager')
+  async applyWorkflow(
+    @Request() req: any,
+    @Body() body: {
+      projectId: string;
+      flatId?: string;
+      areaName?: string;
+      milestones: any[];
+    },
+  ) {
+    const userId = req.user?.id || req.user?.userId || req.user?.sub;
+    return this.assistantService.applyWorkflowMilestones(body, userId);
+  }
+
+  /**
+   * AI Task Subtask Decomposition Agent
+   */
+  @Post('tasks/generate-subtasks')
+  @Roles('admin', 'super_admin', 'site_manager')
+  async generateTaskSubtasks(
+    @Body()
+    body: {
+      taskTitle: string;
+      taskDescription?: string;
+      milestoneName?: string;
+      areaName?: string;
+    },
+  ) {
+    return this.assistantService.generateTaskSubtasks(body);
   }
 
   /**

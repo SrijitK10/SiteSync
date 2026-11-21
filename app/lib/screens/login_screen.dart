@@ -243,7 +243,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     if (isWindowsDesktop) {
       return DesktopAuthShell(
         logoAsset: 'assets/images/rppl.png',
-        eyebrow: 'Sign in',
         title: 'Welcome back',
         subtitle:
             'Access projects, tasks, and team activity through a Windows workspace tuned for fast desktop navigation.',
@@ -284,25 +283,35 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       );
     }
 
+    final screenHeight = MediaQuery.of(context).size.height;
+    final isCompact = screenHeight < 720;
+    final logoHeight = isCompact ? 68.0 : 96.0;
+    final logoSpacing = isCompact ? 20.0 : 36.0;
+    final cardPadding = EdgeInsets.symmetric(
+      vertical: isCompact ? 24.0 : 32.0,
+      horizontal: isCompact ? 20.0 : 24.0,
+    );
+
     return Scaffold(
       backgroundColor: AppTheme.background,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24.0),
+            padding: EdgeInsets.all(isCompact ? 16.0 : 24.0),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 450),
               child: AppCard(
-                padding: const EdgeInsets.symmetric(
-                  vertical: 32.0,
-                  horizontal: 24.0,
-                ),
+                padding: cardPadding,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Image.asset('assets/images/rppl.png', height: 100),
-                    const SizedBox(height: 40),
+                    Image.asset(
+                      'assets/images/rppl.png',
+                      height: logoHeight,
+                      fit: BoxFit.contain,
+                    ),
+                    SizedBox(height: logoSpacing),
 
                     if (showPasswordAuth)
                       ..._buildEmailPasswordFlow()

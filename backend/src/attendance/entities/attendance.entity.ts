@@ -58,6 +58,21 @@ export class Attendance {
   @Prop({ type: String, default: null, index: true })
   recorded_by: string;
 
+  @Prop({ type: String, required: false })
+  group_photo_url?: string;
+
+  @Prop({ type: Number, required: false })
+  gps_lat?: number;
+
+  @Prop({ type: Number, required: false })
+  gps_lng?: number;
+
+  @Prop({ type: Boolean, default: false })
+  off_site_logged: boolean;
+
+  @Prop({ type: String, required: false, index: { unique: true, sparse: true } })
+  client_sync_id?: string;
+
   created_at: Date;
   updated_at: Date;
 

@@ -1,4 +1,16 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, UseGuards, Request, UseInterceptors } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Patch,
+  Param,
+  Delete,
+  Query,
+  UseGuards,
+  Request,
+  UseInterceptors,
+} from '@nestjs/common';
 import { CacheInterceptor } from '@nestjs/cache-manager';
 import { AuthGuard } from '@nestjs/passport';
 import { ProjectsService } from './projects.service';
@@ -10,16 +22,28 @@ import { Roles } from '../auth/roles.decorator';
 export class ProjectsController {
   constructor(private readonly projectsService: ProjectsService) {}
 
+  @Post('clone-template')
+  @Roles('admin', 'super_admin')
+  cloneTemplate(@Body() dto: any, @Request() req: any) {
+    return this.projectsService.cloneTemplate(dto, req.user.userId || req.user.id);
+  }
+
+  @Get('health-summary')
+  @Roles('admin', 'super_admin', 'site_manager')
+  getHealthSummary(@Request() req: any) {
+    return this.projectsService.getHealthSummary(req.user.userId || req.user.id, req.user.role);
+  }
+
   @Post()
   @Roles('admin', 'super_admin')
   create(@Body() createProjectDto: any, @Request() req: any) {
-    return this.projectsService.create(createProjectDto, req.user.userId);
+    return this.projectsService.create(createProjectDto, req.user.userId || req.user.id);
   }
 
   @Get()
   @Roles('admin', 'super_admin', 'site_manager', 'viewer')
-  findAll(@Request() req: any) {
-    return this.projectsService.findAll(req.user.userId, req.user.role);
+  findAll(@Request() req: any, @Query('status') status?: string) {
+    return this.projectsService.findAll(req.user.userId || req.user.id, req.user.role, status);
   }
 
   @Get(':id')
@@ -34,9 +58,27 @@ export class ProjectsController {
     return this.projectsService.update(id, updateProjectDto);
   }
 
+  @Patch(':id/archive')
+  @Roles('admin', 'super_admin')
+  setArchived(@Param('id') id: string, @Body('archive') archive?: boolean) {
+    return this.projectsService.setArchived(id, archive !== false);
+  }
+
   @Delete(':id')
   @Roles('super_admin', 'admin')
-  remove(@Param('id') id: string) {
+  remove(
+    @Param('id') id: string,
+    @Body() body: { projectName?: string; pin?: string },
+    @Request() req: any,
+  ) {
+    if (body && (body.projectName || body.pin)) {
+      return this.projectsService.removeWithPin(
+        id,
+        req.user.userId || req.user.id,
+        body.projectName,
+        body.pin,
+      );
+    }
     return this.projectsService.remove(id);
   }
 
@@ -88,7 +130,9 @@ export class ProjectsController {
   @Post(':id/images')
   @Roles('super_admin', 'admin', 'site_manager')
   addImage(@Param('id') id: string, @Body() body: any, @Request() req: any) {
-    return this.projectsService.addImage(id, req.user.userId, body.url, body.caption);
+    const userId = req.user.userId || req.user.id;
+    const userRole = req.user.role;
+    return this.projectsService.addImage(id, userId, body.url, body.caption, userRole, body);
   }
 
   @Get(':id/images')

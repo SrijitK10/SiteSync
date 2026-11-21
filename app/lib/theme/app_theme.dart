@@ -1,4 +1,3 @@
-import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -21,6 +20,39 @@ class AppTheme {
   static const Color success = Color(0xFF27AE60);
   static const Color warning = Color(0xFFF39C12);
   static const Color danger = Color(0xFFE74C3C);
+
+  /// Standard brand identity accent strip palette for active projects
+  static const List<Color> projectAccentPalette = [
+    Color(0xFF1E3A8A), // Deep Navy Blue
+    Color(0xFF0F766E), // Dark Teal
+    Color(0xFFB45309), // Amber Brown
+    Color(0xFF6D28D9), // Purple
+    Color(0xFFBE123C), // Rose / Crimson
+    Color(0xFF15803D), // Forest Green
+  ];
+
+  static Color colorFromHex(
+    String? hexString, {
+    Color defaultColor = const Color(0xFF1E3A8A),
+  }) {
+    if (hexString == null || hexString.isEmpty) return defaultColor;
+    try {
+      final clean = hexString.replaceAll('#', '').trim();
+      if (clean.length == 6) {
+        return Color(int.parse('FF$clean', radix: 16));
+      } else if (clean.length == 8) {
+        return Color(int.parse(clean, radix: 16));
+      }
+      return defaultColor;
+    } catch (_) {
+      return defaultColor;
+    }
+  }
+
+  static String colorToHex(Color color) {
+    final value = color.toARGB32() & 0x00FFFFFF;
+    return '#${value.toRadixString(16).padLeft(6, '0').toUpperCase()}';
+  }
 
   static bool _isDark = false;
 
@@ -67,43 +99,36 @@ class AppTheme {
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
       colors: isDark
-          ? const [Color(0xFF0A101D), Color(0xFF1B2745), Color(0xFF22163A)]
-          : const [Color(0xFFD9E2ED), Color(0xFFF2E6F5), Color(0xFFD3DFEF)],
-      stops: const [0.0, 0.52, 1.0],
+          ? const [Color(0xFF09111F), Color(0xFF0E1A2F), Color(0xFF122038)]
+          : const [Color(0xFFF1F5F9), Color(0xFFE8EEF5), Color(0xFFF8FAFC)],
+      stops: const [0.0, 0.5, 1.0],
     );
   }
 
   static BoxDecoration desktopPaneDecoration(
     BuildContext context, {
-    double radius = 28,
+    double radius = 24,
     bool emphasized = false,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final panelColor = isDark
-        ? const Color(0xFF0E1B2E).withValues(alpha: emphasized ? 0.94 : 0.9)
-        : const Color(0xFFFDFEFF).withValues(alpha: emphasized ? 0.98 : 0.94);
-    final accent = Theme.of(context).colorScheme.primary;
+        ? const Color(0xFF0F1B2E)
+        : const Color(0xFFFFFFFF);
 
     return BoxDecoration(
+      color: panelColor,
       borderRadius: BorderRadius.circular(radius),
-      gradient: LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [
-          panelColor,
-          Color.lerp(panelColor, accent, isDark ? 0.1 : 0.04)!,
-        ],
-      ),
       border: Border.all(
         color: isDark
             ? Colors.white.withValues(alpha: 0.08)
-            : Colors.white.withValues(alpha: 0.72),
+            : Colors.black.withValues(alpha: 0.06),
+        width: 1.0,
       ),
       boxShadow: [
         BoxShadow(
-          color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.1),
-          blurRadius: emphasized ? 44 : 28,
-          offset: Offset(0, emphasized ? 22 : 14),
+          color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.04),
+          blurRadius: emphasized ? 20 : 10,
+          offset: Offset(0, emphasized ? 8 : 4),
         ),
       ],
     );
@@ -112,45 +137,34 @@ class AppTheme {
   static Widget buildGlassContainer(
     BuildContext context, {
     required Widget child,
-    double radius = 28,
+    double radius = 20,
     bool emphasized = false,
     EdgeInsetsGeometry? padding,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     
     return Container(
+      padding: padding,
       decoration: BoxDecoration(
+        color: isDark 
+            ? const Color(0xFF132035) 
+            : const Color(0xFFFFFFFF),
         borderRadius: BorderRadius.circular(radius),
+        border: Border.all(
+          color: isDark 
+              ? Colors.white.withValues(alpha: 0.08) 
+              : Colors.black.withValues(alpha: 0.06),
+          width: 1.0,
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.3 : 0.06),
-            blurRadius: emphasized ? 40 : 20,
-            offset: Offset(0, emphasized ? 20 : 10),
+            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.04),
+            blurRadius: emphasized ? 16 : 8,
+            offset: Offset(0, emphasized ? 6 : 2),
           ),
         ],
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              color: isDark 
-                  ? Colors.white.withValues(alpha: 0.06) 
-                  : Colors.white.withValues(alpha: 0.45),
-              borderRadius: BorderRadius.circular(radius),
-              border: Border.all(
-                color: isDark 
-                    ? Colors.white.withValues(alpha: 0.12) 
-                    : Colors.white.withValues(alpha: 0.6),
-                width: 1.2,
-              ),
-            ),
-            child: child,
-          ),
-        ),
-      ),
+      child: child,
     );
   }
 

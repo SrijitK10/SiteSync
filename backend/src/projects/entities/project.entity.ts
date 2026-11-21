@@ -40,6 +40,24 @@ export class Project {
   @Prop({ default: 'active' }) // active, archived, completed
   status: string;
 
+  @Prop({ type: String, default: '#1E3A8A' })
+  accent_color: string;
+
+  @Prop({ type: Number, required: false })
+  geofence_lat?: number;
+
+  @Prop({ type: Number, required: false })
+  geofence_lng?: number;
+
+  @Prop({ type: Number, default: 200 })
+  geofence_radius_m: number;
+
+  @Prop({ type: Number, default: 5 })
+  daily_media_limit: number;
+
+  @Prop({ type: String, required: false })
+  blueprint_source?: string;
+
   @Prop({ type: Date, default: null })
   start_date: Date;
 
