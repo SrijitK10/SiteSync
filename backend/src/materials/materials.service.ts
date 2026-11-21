@@ -461,7 +461,8 @@ export class MaterialsService {
     const urgency = (dto.urgency || MaterialRequestUrgency.MEDIUM).toLowerCase();
 
     // ── AI Material Agent: Smart SKU & Quantity/Unit Resolution ──
-    let skuId = dto.materialSkuId || dto.material_sku_id;
+    let rawSkuId = dto.materialSkuId || dto.material_sku_id;
+    let skuId = rawSkuId ? rawSkuId.toString().replace(/^virtual_/, '') : undefined;
     let itemName = (dto.itemName || dto.item_name || '').trim();
     let category = dto.category || 'General Supplies';
     let unit = dto.unit || 'units';
@@ -558,7 +559,7 @@ export class MaterialsService {
       receipt_note: null,
       vendor_id: dto.vendorId || dto.vendor_id || null,
       vendor_name: dto.vendorName || dto.vendor_name || null,
-      client_sync_id: clientSyncId || null,
+      client_sync_id: clientSyncId || randomUUID(),
     });
 
     const saved = await request.save();
@@ -687,7 +688,8 @@ export class MaterialsService {
     }
 
     // ── AI Material Agent: Automatic Site Stock Update on Delivery ──
-    let skuId = request.material_sku_id;
+    let rawReqSkuId = request.material_sku_id;
+    let skuId = rawReqSkuId ? rawReqSkuId.toString().replace(/^virtual_/, '') : undefined;
     if (!skuId && request.item_name) {
       try {
         const resolved = await this.resolveOrCreateMaterialSku(
@@ -697,12 +699,14 @@ export class MaterialsService {
           request.project_id,
         );
         if (resolved?.sku?.id) {
-          skuId = resolved.sku.id;
+          skuId = (resolved.sku.id || '').toString().replace(/^virtual_/, '');
           request.material_sku_id = skuId;
         }
       } catch (err) {
         this.logger.warn(`Failed to resolve SKU on delivery for request ${request.id}`, err);
       }
+    } else if (skuId) {
+      request.material_sku_id = skuId;
     }
 
     if (skuId && request.project_id) {
@@ -731,6 +735,7 @@ export class MaterialsService {
         linked_flat_id: request.flat_id || null,
         logged_by: user.id,
         notes: `AI agent auto-updated site stock upon delivery confirmation: ${request.item_name} (+${qtyReceived} ${request.unit})`,
+        client_sync_id: randomUUID(),
       }).save();
     }
 
@@ -1131,10 +1136,16 @@ export class MaterialsService {
 
     const stockMap = new Map<string, any>();
     for (const s of siteStock) {
-      stockMap.set(s.material_sku_id, s);
+      if (s.material_sku_id) {
+        stockMap.set(s.material_sku_id, s);
+      }
     }
 
-    return allCatalog.map((sku) => {
+    const cleanCatalog = toCleanObjects(allCatalog);
+    const catalogSkuIds = new Set<string>();
+
+    const results = cleanCatalog.map((sku) => {
+      catalogSkuIds.add(sku.id);
       const stock = stockMap.get(sku.id);
       const currentQty = stock ? Number(stock.current_qty || 0) : 0;
       const threshold = stock ? Number(stock.low_stock_threshold ?? 10) : 10;
@@ -1153,10 +1164,42 @@ export class MaterialsService {
         current_qty: currentQty,
         low_stock_threshold: threshold,
         traffic_status: trafficStatus,
-        sku: toCleanObject(sku),
+        sku: sku,
         updated_at: stock?.updated_at || sku.updated_at || new Date(),
       };
     });
+
+    for (const s of siteStock) {
+      if (s.material_sku_id && !catalogSkuIds.has(s.material_sku_id)) {
+        const cleanS = toCleanObject(s);
+        const currentQty = Number(cleanS.current_qty || 0);
+        const threshold = Number(cleanS.low_stock_threshold ?? 10);
+        let trafficStatus = 'healthy';
+        if (currentQty <= 0) {
+          trafficStatus = 'out_of_stock';
+        } else if (currentQty <= threshold) {
+          trafficStatus = 'low_stock';
+        }
+        results.push({
+          id: cleanS.id,
+          project_id: projectId,
+          material_sku_id: cleanS.material_sku_id,
+          current_qty: currentQty,
+          low_stock_threshold: threshold,
+          traffic_status: trafficStatus,
+          sku: {
+            id: cleanS.material_sku_id,
+            name: cleanS.material_sku_id,
+            category: 'General Supplies',
+            default_unit: 'units',
+            icon_key: 'category',
+          },
+          updated_at: cleanS.updated_at || new Date(),
+        });
+      }
+    }
+
+    return results;
   }
 
   async updateInventoryThreshold(id: string, lowStockThreshold: number): Promise<SiteInventory> {
@@ -1172,7 +1215,8 @@ export class MaterialsService {
     dto: { projectId: string; materialSkuId: string; currentQty?: number; lowStockThreshold?: number },
     user?: { id: string; name?: string },
   ): Promise<SiteInventory> {
-    const filter = { project_id: dto.projectId, material_sku_id: dto.materialSkuId };
+    const cleanSkuId = (dto.materialSkuId || '').toString().replace(/^virtual_/, '');
+    const filter = { project_id: dto.projectId, material_sku_id: cleanSkuId };
     const update: any = { updated_at: new Date() };
     if (dto.currentQty !== undefined) update.current_qty = Math.max(0, Number(dto.currentQty));
     if (dto.lowStockThreshold !== undefined) update.low_stock_threshold = Math.max(0, Number(dto.lowStockThreshold));
@@ -1207,7 +1251,7 @@ export class MaterialsService {
     }
 
     let projectId = dto.project_id || dto.projectId;
-    let materialSkuId = dto.material_sku_id || dto.materialSkuId;
+    let materialSkuId = (dto.material_sku_id || dto.materialSkuId || '').toString().replace(/^virtual_/, '') || undefined;
     const requestId = dto.request_id || dto.requestId || dto.material_request_id;
     const qtyReceived = Number(dto.qty_received ?? dto.qtyReceived ?? dto.quantity ?? 0);
     const qtyDamaged = Number(dto.qty_damaged ?? dto.qtyDamaged ?? 0);
@@ -1223,7 +1267,7 @@ export class MaterialsService {
       linkedRequest = await this.requestsRepo.findOne(buildIdFilter(requestId)).exec();
       if (linkedRequest) {
         projectId = projectId || linkedRequest.project_id;
-        materialSkuId = materialSkuId || linkedRequest.material_sku_id;
+        materialSkuId = (materialSkuId || linkedRequest.material_sku_id || '').toString().replace(/^virtual_/, '') || undefined;
       }
     }
 
@@ -1257,7 +1301,7 @@ export class MaterialsService {
         linked_request_id: requestId || null,
         logged_by: user.id,
         notes: qtyDamaged > 0 ? `Received ${qtyReceived}, Damaged ${qtyDamaged}` : 'Received in full',
-        client_sync_id: clientSyncId || null,
+        client_sync_id: clientSyncId || randomUUID(),
       }).save();
     }
 
@@ -1277,7 +1321,7 @@ export class MaterialsService {
       ocr_status: InvoiceOcrStatus.PENDING,
       payment_status: InvoicePaymentStatus.PENDING,
       received_at: new Date(),
-      client_sync_id: clientSyncId || null,
+      client_sync_id: clientSyncId || randomUUID(),
     }).save();
 
     // 4. Update linked MaterialRequest if present
@@ -1318,7 +1362,8 @@ export class MaterialsService {
     }
 
     const projectId = dto.project_id || dto.projectId;
-    const materialSkuId = dto.material_sku_id || dto.materialSkuId;
+    const rawSkuId = dto.material_sku_id || dto.materialSkuId || '';
+    const materialSkuId = rawSkuId.toString().replace(/^virtual_/, '');
     const quantity = Number(dto.quantity || dto.qty || 0);
 
     if (!projectId || !materialSkuId || quantity <= 0) {
@@ -1349,7 +1394,7 @@ export class MaterialsService {
       linked_flat_id: dto.flat_id || dto.flatId || null,
       notes: dto.notes || null,
       logged_by: user.id,
-      client_sync_id: clientSyncId || null,
+      client_sync_id: clientSyncId || randomUUID(),
     }).save();
 
     return {
@@ -1388,7 +1433,8 @@ export class MaterialsService {
 
     const fromProjectId = dto.from_project_id || dto.fromProjectId;
     const toProjectId = dto.to_project_id || dto.toProjectId;
-    const materialSkuId = dto.material_sku_id || dto.materialSkuId;
+    const rawSkuId = dto.material_sku_id || dto.materialSkuId || '';
+    const materialSkuId = rawSkuId.toString().replace(/^virtual_/, '');
     const qty = Number(dto.qty || dto.quantity || 0);
 
     if (!fromProjectId || !toProjectId || !materialSkuId || qty <= 0) {
@@ -1434,7 +1480,7 @@ export class MaterialsService {
       challan_photo_url: dto.challan_photo_url || dto.challanPhotoUrl || null,
       status: TransferStatus.IN_TRANSIT,
       initiated_by: user.id,
-      client_sync_id: clientSyncId || null,
+      client_sync_id: clientSyncId || randomUUID(),
     }).save();
 
     // Log source transfer_out transaction
@@ -1447,6 +1493,7 @@ export class MaterialsService {
       linked_transfer_id: transfer.id,
       logged_by: user.id,
       notes: `Transfer dispatched to destination project`,
+      client_sync_id: randomUUID(),
     }).save();
 
     return {
@@ -1496,7 +1543,7 @@ export class MaterialsService {
       linked_transfer_id: transfer.id,
       logged_by: user.id,
       notes: `Transfer received on-site`,
-      client_sync_id: clientSyncId || null,
+      client_sync_id: clientSyncId || randomUUID(),
     }).save();
 
     return {

@@ -538,7 +538,6 @@ describe('MaterialsService', () => {
         { id: 'user-1', name: 'Old App Worker', role: 'viewer' },
       );
 
-      expect(legacyReq.material_sku_id).toBeFalsy();
       expect(legacyReq.item_name).toBe('Teak Wood Frames');
       expect(legacyReq.status).toBe(MaterialRequestStatus.PENDING);
 

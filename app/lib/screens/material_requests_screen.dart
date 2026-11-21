@@ -463,7 +463,7 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
   // 0.1 Tailored Reorder Sheet (Tailored specifically to this material, no other materials shown)
   void _showTailoredReorderSheet(Map<String, dynamic> item) {
     final sku = (item['sku'] is Map) ? item['sku'] as Map<String, dynamic> : <String, dynamic>{};
-    final skuId = (item['material_sku_id'] ?? item['id'] ?? sku['id'] ?? sku['_id'] ?? '').toString();
+    final skuId = (sku['id'] ?? sku['_id'] ?? item['material_sku_id'] ?? item['id'] ?? '').toString().replaceAll('virtual_', '');
     final name = (item['name'] ?? sku['name'] ?? 'Material').toString();
     final category = (item['category'] ?? sku['category'] ?? 'General Supplies').toString();
     final unit = (item['default_unit'] ?? sku['default_unit'] ?? 'units').toString();
@@ -783,7 +783,8 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
                                 try {
                                   await apiClient.post('/materials/requests', data: {
                                     'projectId': widget.projectId,
-                                    'materialSkuId': skuId,
+                                    'materialSkuId': skuId.isNotEmpty ? skuId : null,
+                                    'clientSyncId': generateClientSyncId(),
                                     'itemName': name,
                                     'category': category,
                                     'quantity': quantity,
@@ -796,11 +797,16 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
                                   if (context.mounted) {
                                     Navigator.pop(sheetCtx);
                                     ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(content: Text('✓ Reorder submitted for $quantity $unit $name')),
+                                      SnackBar(
+                                        content: Text('✓ Reorder submitted for $quantity $unit $name'),
+                                        behavior: SnackBarBehavior.floating,
+                                      ),
                                     );
                                   }
-                                  setState(() => _tabIndex = 1);
-                                  _fetchData();
+                                  if (mounted) {
+                                    setState(() => _tabIndex = 1);
+                                    _fetchData();
+                                  }
                                 } catch (e) {
                                   debugPrint('Failed to submit tailored reorder: $e');
                                   setSheetState(() => isSubmitting = false);
@@ -848,7 +854,7 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
   // 0.2 Adjust Stock / Threshold Sheet
   void _showAdjustStockSheet(Map<String, dynamic> item) {
     final sku = (item['sku'] is Map) ? item['sku'] as Map<String, dynamic> : <String, dynamic>{};
-    final skuId = (item['material_sku_id'] ?? item['id'] ?? sku['id'] ?? sku['_id'] ?? '').toString();
+    final skuId = (sku['id'] ?? sku['_id'] ?? item['material_sku_id'] ?? item['id'] ?? '').toString().replaceAll('virtual_', '');
     final name = (item['name'] ?? sku['name'] ?? 'Material').toString();
     final unit = (item['default_unit'] ?? sku['default_unit'] ?? 'units').toString();
     final double currentQty = (item['current_qty'] as num?)?.toDouble() ?? 0;
@@ -942,11 +948,21 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
                                   'currentQty': q,
                                   'lowStockThreshold': t,
                                 });
-                                if (context.mounted) Navigator.pop(sheetCtx);
-                                _fetchData();
+                                if (context.mounted) {
+                                  Navigator.pop(sheetCtx);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('✓ Stock levels updated for $name')),
+                                  );
+                                }
+                                if (mounted) _fetchData();
                               } catch (e) {
                                 debugPrint('Error adjusting inventory: $e');
                                 setSheetState(() => isSubmitting = false);
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('Failed to update stock: $e')),
+                                  );
+                                }
                               }
                             },
                       child: const Text('Save Stock Levels', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -1138,7 +1154,10 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
                                 try {
                                   await apiClient.post('/materials/requests', data: {
                                     'projectId': widget.projectId,
-                                    'materialSkuId': selectedSkuId,
+                                    'materialSkuId': (selectedSkuId != null && selectedSkuId!.isNotEmpty)
+                                        ? selectedSkuId!.replaceAll('virtual_', '')
+                                        : null,
+                                    'clientSyncId': generateClientSyncId(),
                                     'itemName': name,
                                     'category': selectedCategory,
                                     'quantity': quantity,
@@ -1147,11 +1166,27 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
                                     'flatId': selectedFlatId,
                                     'notes': notesController.text.trim(),
                                   });
-                                  if (context.mounted) Navigator.pop(context);
-                                  _fetchData();
+                                  if (context.mounted) {
+                                    Navigator.pop(sheetCtx);
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text('✓ Requisition submitted for $quantity $selectedUnit $name'),
+                                        behavior: SnackBarBehavior.floating,
+                                      ),
+                                    );
+                                  }
+                                  if (mounted) {
+                                    setState(() => _tabIndex = 1);
+                                    _fetchData();
+                                  }
                                 } catch (e) {
                                   debugPrint('Failed to submit requisition: $e');
                                   setSheetState(() => isSubmitting = false);
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('Failed to submit requisition: $e')),
+                                    );
+                                  }
                                 }
                               },
                         icon: isSubmitting
@@ -1186,7 +1221,7 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
   // 2. Consumption Modal (- Used)
   void _showConsumptionSheet(Map<String, dynamic> item) {
     final sku = (item['sku'] is Map) ? item['sku'] as Map<String, dynamic> : <String, dynamic>{};
-    final skuId = (item['material_sku_id'] ?? item['id'] ?? sku['id'] ?? sku['_id'] ?? '').toString();
+    final skuId = (sku['id'] ?? sku['_id'] ?? item['material_sku_id'] ?? item['id'] ?? '').toString().replaceAll('virtual_', '');
     final name = (item['name'] ?? sku['name'] ?? 'Material').toString();
     final unit = (item['default_unit'] ?? sku['default_unit'] ?? 'units').toString();
     final double maxQty = (item['current_qty'] as num?)?.toDouble() ?? 0;
@@ -1316,15 +1351,29 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
                                   await apiClient.post('/materials/inventory/consume', data: {
                                     'project_id': widget.projectId,
                                     'material_sku_id': skuId,
+                                    'client_sync_id': generateClientSyncId(),
                                     'qty': qtyToConsume,
                                     'flat_id': selectedFlatId,
                                     'notes': notesController.text.trim(),
                                   });
-                                  if (context.mounted) Navigator.pop(context);
-                                  _fetchData();
+                                  if (context.mounted) {
+                                    Navigator.pop(sheetCtx);
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text('✓ Deducted $qtyToConsume $unit $name from stock'),
+                                        behavior: SnackBarBehavior.floating,
+                                      ),
+                                    );
+                                  }
+                                  if (mounted) _fetchData();
                                 } catch (e) {
                                   debugPrint('Error logging consumption: $e');
                                   setSheetState(() => isSubmitting = false);
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('Failed to log consumption: $e')),
+                                    );
+                                  }
                                 }
                               },
                         icon: const Icon(Icons.remove_circle_outline),
@@ -1357,7 +1406,7 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
   // 3. Inter-Site Transfer Modal
   void _showTransferSheet(Map<String, dynamic> item) {
     final sku = (item['sku'] is Map) ? item['sku'] as Map<String, dynamic> : <String, dynamic>{};
-    final skuId = (item['material_sku_id'] ?? item['id'] ?? sku['id'] ?? sku['_id'] ?? '').toString();
+    final skuId = (sku['id'] ?? sku['_id'] ?? item['material_sku_id'] ?? item['id'] ?? '').toString().replaceAll('virtual_', '');
     final name = (item['name'] ?? sku['name'] ?? 'Material').toString();
     final unit = (item['default_unit'] ?? sku['default_unit'] ?? 'units').toString();
     final double maxQty = (item['current_qty'] as num?)?.toDouble() ?? 0;
@@ -1510,15 +1559,29 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
                                     'from_project_id': widget.projectId,
                                     'to_project_id': destinationProjectId,
                                     'material_sku_id': skuId,
+                                    'client_sync_id': generateClientSyncId(),
                                     'qty': transferQty,
                                     'vehicle_number': vehicleController.text.trim(),
                                     'driver_name': driverController.text.trim(),
                                   });
-                                  if (context.mounted) Navigator.pop(context);
-                                  _fetchData();
+                                  if (context.mounted) {
+                                    Navigator.pop(sheetCtx);
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text('✓ Dispatched $transferQty $unit $name to sibling site'),
+                                        behavior: SnackBarBehavior.floating,
+                                      ),
+                                    );
+                                  }
+                                  if (mounted) _fetchData();
                                 } catch (e) {
                                   debugPrint('Failed to transfer stock: $e');
                                   setSheetState(() => isSubmitting = false);
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('Failed to transfer stock: $e')),
+                                    );
+                                  }
                                 }
                               },
                         icon: const Icon(Icons.send_and_archive),
@@ -2875,7 +2938,7 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
                                     style: FilledButton.styleFrom(minimumSize: const Size(0, 32)),
                                   ),
 
-                                if (status == 'ordered' && canMarkDelivered)
+                                if ((status == 'ordered' || status == 'approved' || status == 'pending') && canMarkDelivered)
                                   FilledButton.icon(
                                     onPressed: () {
                                       showModalBottomSheet(
