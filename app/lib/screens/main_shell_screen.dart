@@ -2,11 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../services/platform_utils.dart';
+import '../l10n/app_localizations.dart';
 import '../state/auth_provider.dart';
-import '../theme/app_theme.dart';
-import '../widgets/drawn_app_icon.dart';
-import '../widgets/quick_action_sheet.dart';
 
 class MainShellScreen extends ConsumerWidget {
   final Widget child;
@@ -15,268 +12,136 @@ class MainShellScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Ensure AppTheme._isDark is in sync with the current brightness
-    AppTheme.syncWithContext(context);
-
-    final location = GoRouterState.of(context).uri.path;
-    int currentIndex = 0;
-    if (location.startsWith('/my-tasks')) {
-      currentIndex = 1;
-    } else if (location.startsWith('/dashboard')) {
-      currentIndex = 2;
-    } else if (location.startsWith('/assistant')) {
-      currentIndex = 3;
-    }
-
     final user = ref.watch(authProvider).currentUser;
-    final showQuickAdd = !location.startsWith('/assistant');
-
-    // Use theme-based colors so they're always correct for the current brightness
-    final colorScheme = Theme.of(context).colorScheme;
-    final selectedColor = colorScheme.primary;
-    final unselectedColor = colorScheme.onSurface.withValues(alpha: 0.72);
-    final bgColor = colorScheme.surface;
-
     if (user == null) {
       return child;
     }
 
-    if (isWindowsDesktop || MediaQuery.of(context).size.width > 800) {
+    final l = AppLocalizations.of(context)!;
+    final canViewOverview = user.role.canEdit;
+    final location = GoRouterState.of(context).uri.path;
+
+    final destinations = <_ShellDestination>[
+      _ShellDestination(
+        path: '/projects',
+        label: l.navProjects,
+        icon: Icons.apartment_outlined,
+        selectedIcon: Icons.apartment,
+      ),
+      _ShellDestination(
+        path: '/my-tasks',
+        label: l.navMyTasks,
+        icon: Icons.checklist_outlined,
+        selectedIcon: Icons.checklist_rounded,
+      ),
+      if (canViewOverview)
+        _ShellDestination(
+          path: '/dashboard',
+          label: l.navDashboard,
+          icon: Icons.dashboard_outlined,
+          selectedIcon: Icons.dashboard,
+        ),
+      _ShellDestination(
+        path: '/assistant',
+        label: l.navAssistant,
+        icon: Icons.mic_none_rounded,
+        selectedIcon: Icons.mic_rounded,
+      ),
+    ];
+
+    int currentIndex = destinations.indexWhere(
+      (d) => location.startsWith(d.path),
+    );
+    if (currentIndex < 0) currentIndex = 0;
+
+    final theme = Theme.of(context);
+    final isWide = MediaQuery.of(context).size.width >= 640;
+
+    if (isWide) {
       return Scaffold(
-        backgroundColor: Colors.transparent,
-        floatingActionButton: showQuickAdd
-            ? FloatingActionButton(
-                onPressed: () => QuickActionSheet.show(context),
-                backgroundColor: selectedColor,
-                child: const Icon(Icons.add, color: Colors.white),
-              )
-            : null,
-        body: Container(
-          decoration: BoxDecoration(
-            gradient: isWindowsDesktop 
-              ? AppTheme.windowBackdropGradient(context)
-              : null,
-            color: !isWindowsDesktop ? bgColor : null,
-          ),
-          child: Row(
-            children: [
-              isWindowsDesktop ? AppTheme.buildGlassContainer(
-                context,
-                radius: 0,
-                child: NavigationRail(
-                  selectedIndex: currentIndex,
-                  onDestinationSelected: (index) {
-                    if (index == 0) context.go('/projects');
-                    if (index == 1) context.go('/my-tasks');
-                    if (index == 2) context.go('/dashboard');
-                    if (index == 3) context.go('/assistant');
-                  },
-                  labelType: NavigationRailLabelType.all,
-                  backgroundColor: Colors.transparent,
-                  selectedIconTheme: IconThemeData(color: selectedColor),
-                  selectedLabelTextStyle: TextStyle(
-                    color: selectedColor,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 12,
-                  ),
-                  unselectedIconTheme: IconThemeData(color: unselectedColor),
-                  unselectedLabelTextStyle: TextStyle(
-                    color: unselectedColor,
-                    fontWeight: FontWeight.w500,
-                    fontSize: 12,
-                  ),
-                  destinations: [
-                    NavigationRailDestination(
-                      icon: DrawnAppIcon(
-                        kind: DrawnAppIconKind.projects,
-                        color: unselectedColor,
-                      ),
-                      selectedIcon: DrawnAppIcon(
-                        kind: DrawnAppIconKind.projects,
-                        color: selectedColor,
-                      ),
-                      label: const Text('Projects'),
-                    ),
-                    NavigationRailDestination(
-                      icon: DrawnAppIcon(
-                        kind: DrawnAppIconKind.tasks,
-                        color: unselectedColor,
-                      ),
-                      selectedIcon: DrawnAppIcon(
-                        kind: DrawnAppIconKind.tasks,
-                        color: selectedColor,
-                      ),
-                      label: const Text('My Tasks'),
-                    ),
-                    NavigationRailDestination(
-                      icon: DrawnAppIcon(
-                        kind: DrawnAppIconKind.dashboard,
-                        color: unselectedColor,
-                      ),
-                      selectedIcon: DrawnAppIcon(
-                        kind: DrawnAppIconKind.dashboard,
-                        color: selectedColor,
-                      ),
-                      label: const Text('Dashboard'),
-                    ),
-                    NavigationRailDestination(
-                      icon: DrawnAppIcon(
-                        kind: DrawnAppIconKind.assistant,
-                        color: unselectedColor,
-                      ),
-                      selectedIcon: DrawnAppIcon(
-                        kind: DrawnAppIconKind.assistant,
-                        color: selectedColor,
-                      ),
-                      label: const Text('Assistant'),
-                    ),
-                  ],
-                ),
-              ) : NavigationRail(
-                selectedIndex: currentIndex,
-                onDestinationSelected: (index) {
-                  if (index == 0) context.go('/projects');
-                  if (index == 1) context.go('/my-tasks');
-                  if (index == 2) context.go('/dashboard');
-                  if (index == 3) context.go('/assistant');
-                },
-                labelType: NavigationRailLabelType.all,
-                backgroundColor: bgColor,
-                selectedIconTheme: IconThemeData(color: selectedColor),
-                selectedLabelTextStyle: TextStyle(
-                  color: selectedColor,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 12,
-                ),
-                unselectedIconTheme: IconThemeData(color: unselectedColor),
-                unselectedLabelTextStyle: TextStyle(
-                  color: unselectedColor,
-                  fontWeight: FontWeight.w500,
-                  fontSize: 12,
-                ),
-                destinations: [
-                  NavigationRailDestination(
-                    icon: DrawnAppIcon(
-                      kind: DrawnAppIconKind.projects,
-                      color: unselectedColor,
-                    ),
-                    selectedIcon: DrawnAppIcon(
-                      kind: DrawnAppIconKind.projects,
-                      color: selectedColor,
-                    ),
-                    label: const Text('Projects'),
-                  ),
-                  NavigationRailDestination(
-                    icon: DrawnAppIcon(
-                      kind: DrawnAppIconKind.tasks,
-                      color: unselectedColor,
-                    ),
-                    selectedIcon: DrawnAppIcon(
-                      kind: DrawnAppIconKind.tasks,
-                      color: selectedColor,
-                    ),
-                    label: const Text('My Tasks'),
-                  ),
-                  NavigationRailDestination(
-                    icon: DrawnAppIcon(
-                      kind: DrawnAppIconKind.dashboard,
-                      color: unselectedColor,
-                    ),
-                    selectedIcon: DrawnAppIcon(
-                      kind: DrawnAppIconKind.dashboard,
-                      color: selectedColor,
-                    ),
-                    label: const Text('Dashboard'),
-                  ),
-                  NavigationRailDestination(
-                    icon: DrawnAppIcon(
-                      kind: DrawnAppIconKind.assistant,
-                      color: unselectedColor,
-                    ),
-                    selectedIcon: DrawnAppIcon(
-                      kind: DrawnAppIconKind.assistant,
-                      color: selectedColor,
-                    ),
-                    label: const Text('Assistant'),
-                  ),
-                ],
+        backgroundColor: theme.scaffoldBackgroundColor,
+        body: Row(
+          children: [
+            NavigationRail(
+              selectedIndex: currentIndex,
+              onDestinationSelected: (index) {
+                final path = destinations[index].path;
+                if (!location.startsWith(path)) {
+                  context.go(path);
+                }
+              },
+              labelType: NavigationRailLabelType.all,
+              backgroundColor: theme.colorScheme.surface,
+              indicatorColor:
+                  theme.colorScheme.primary.withValues(alpha: 0.12),
+              selectedIconTheme:
+                  IconThemeData(color: theme.colorScheme.primary),
+              selectedLabelTextStyle: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600,
               ),
-              if (!isWindowsDesktop) const VerticalDivider(thickness: 1, width: 1),
-              Expanded(child: child),
-            ],
-          ),
+              unselectedIconTheme: IconThemeData(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
+              ),
+              unselectedLabelTextStyle: theme.textTheme.labelMedium,
+              destinations: destinations
+                  .map(
+                    (d) => NavigationRailDestination(
+                      icon: Icon(d.icon),
+                      selectedIcon: Icon(d.selectedIcon),
+                      label: Text(d.label),
+                    ),
+                  )
+                  .toList(),
+            ),
+            const VerticalDivider(thickness: 1, width: 1),
+            Expanded(child: child),
+          ],
         ),
       );
     }
 
     return Scaffold(
+      backgroundColor: theme.scaffoldBackgroundColor,
       body: child,
-      floatingActionButton: showQuickAdd
-          ? FloatingActionButton(
-              onPressed: () => QuickActionSheet.show(context),
-              backgroundColor: selectedColor,
-              child: const Icon(Icons.add, color: Colors.white),
-            )
-          : null,
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: currentIndex,
-        onTap: (index) {
-          if (index == 0 && currentIndex != 0) context.go('/projects');
-          if (index == 1 && currentIndex != 1) context.go('/my-tasks');
-          if (index == 2 && currentIndex != 2) context.go('/dashboard');
-          if (index == 3 && currentIndex != 3) context.go('/assistant');
-        },
-        selectedItemColor: selectedColor,
-        unselectedItemColor: unselectedColor,
-        backgroundColor: bgColor,
-        type: BottomNavigationBarType.fixed,
-        items: [
-          BottomNavigationBarItem(
-            icon: DrawnAppIcon(
-              kind: DrawnAppIconKind.projects,
-              color: unselectedColor,
-            ),
-            activeIcon: DrawnAppIcon(
-              kind: DrawnAppIconKind.projects,
-              color: selectedColor,
-            ),
-            label: 'Projects',
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: theme.dividerColor, width: 1),
           ),
-          BottomNavigationBarItem(
-            icon: DrawnAppIcon(
-              kind: DrawnAppIconKind.tasks,
-              color: unselectedColor,
-            ),
-            activeIcon: DrawnAppIcon(
-              kind: DrawnAppIconKind.tasks,
-              color: selectedColor,
-            ),
-            label: 'My Tasks',
-          ),
-          BottomNavigationBarItem(
-            icon: DrawnAppIcon(
-              kind: DrawnAppIconKind.dashboard,
-              color: unselectedColor,
-            ),
-            activeIcon: DrawnAppIcon(
-              kind: DrawnAppIconKind.dashboard,
-              color: selectedColor,
-            ),
-            label: 'Dashboard',
-          ),
-          BottomNavigationBarItem(
-            icon: DrawnAppIcon(
-              kind: DrawnAppIconKind.assistant,
-              color: unselectedColor,
-            ),
-            activeIcon: DrawnAppIcon(
-              kind: DrawnAppIconKind.assistant,
-              color: selectedColor,
-            ),
-            label: 'Assistant',
-          ),
-        ],
+        ),
+        child: NavigationBar(
+          selectedIndex: currentIndex,
+          onDestinationSelected: (index) {
+            if (index != currentIndex) {
+              context.go(destinations[index].path);
+            }
+          },
+          destinations: destinations
+              .map(
+                (d) => NavigationDestination(
+                  icon: Icon(d.icon),
+                  selectedIcon: Icon(d.selectedIcon),
+                  label: d.label,
+                ),
+              )
+              .toList(),
+        ),
       ),
     );
   }
+}
+
+class _ShellDestination {
+  const _ShellDestination({
+    required this.path,
+    required this.label,
+    required this.icon,
+    required this.selectedIcon,
+  });
+
+  final String path;
+  final String label;
+  final IconData icon;
+  final IconData selectedIcon;
 }

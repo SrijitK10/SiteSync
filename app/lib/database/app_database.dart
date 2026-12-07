@@ -1,8 +1,8 @@
-import 'dart:io';
 import 'package:drift/drift.dart';
-import 'package:drift/native.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:path/path.dart' as p;
+import 'package:flutter/foundation.dart' show kIsWeb;
+
+import 'app_database_connection_web.dart'
+    if (dart.library.io) 'app_database_connection_native.dart';
 
 part 'app_database.g.dart';
 
@@ -22,12 +22,18 @@ class SyncQueueItems extends Table {
 
 @DriftDatabase(tables: [SyncQueueItems])
 class AppDatabase extends _$AppDatabase {
-  AppDatabase() : super(_openConnection());
+  AppDatabase() : super(openConnection());
 
   AppDatabase.forTesting(QueryExecutor e) : super(e);
 
   @override
   int get schemaVersion => 1;
+
+  @override
+  Future<void> close() {
+    if (kIsWeb) return Future.value();
+    return super.close();
+  }
 
   Future<int> enqueueItem({
     required String clientSyncId,
@@ -36,6 +42,7 @@ class AppDatabase extends _$AppDatabase {
     required String payload,
     String? localFilePath,
   }) {
+    if (kIsWeb) return Future.value(0);
     return into(syncQueueItems).insertOnConflictUpdate(
       SyncQueueItemsCompanion(
         clientSyncId: Value(clientSyncId),
@@ -52,6 +59,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<List<SyncQueueItem>> getPendingItems() {
+    if (kIsWeb) return Future.value([]);
     return (select(syncQueueItems)
           ..where((t) => t.status.isIn(['pending', 'failed']))
           ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
@@ -59,6 +67,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Stream<int> watchPendingCount() {
+    if (kIsWeb) return Stream.value(0);
     final count = syncQueueItems.id.count();
     final query = selectOnly(syncQueueItems)
       ..addColumns([count])
@@ -67,6 +76,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Stream<int> watchFailedCount() {
+    if (kIsWeb) return Stream.value(0);
     final count = syncQueueItems.id.count();
     final query = selectOnly(syncQueueItems)
       ..addColumns([count])
@@ -75,6 +85,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<void> markItemSyncing(int id) {
+    if (kIsWeb) return Future.value();
     return (update(syncQueueItems)..where((t) => t.id.equals(id))).write(
       SyncQueueItemsCompanion(
         status: const Value('syncing'),
@@ -84,10 +95,12 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<void> markItemCompleted(int id) {
+    if (kIsWeb) return Future.value();
     return (delete(syncQueueItems)..where((t) => t.id.equals(id))).go();
   }
 
   Future<void> markItemFailed(int id, String error) async {
+    if (kIsWeb) return;
     final item = await (select(syncQueueItems)..where((t) => t.id.equals(id))).getSingleOrNull();
     final newRetries = (item?.retryCount ?? 0) + 1;
     await (update(syncQueueItems)..where((t) => t.id.equals(id))).write(
@@ -101,6 +114,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<void> resetFailedItemsToPending() {
+    if (kIsWeb) return Future.value();
     return (update(syncQueueItems)..where((t) => t.status.equals('failed'))).write(
       SyncQueueItemsCompanion(
         status: const Value('pending'),
@@ -108,12 +122,4 @@ class AppDatabase extends _$AppDatabase {
       ),
     );
   }
-}
-
-LazyDatabase _openConnection() {
-  return LazyDatabase(() async {
-    final dbFolder = await getApplicationDocumentsDirectory();
-    final file = File(p.join(dbFolder.path, 'sitesync_queue.sqlite'));
-    return NativeDatabase.createInBackground(file);
-  });
 }

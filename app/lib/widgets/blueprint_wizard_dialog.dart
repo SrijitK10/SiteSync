@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../l10n/app_localizations.dart';
 import '../services/api_client.dart';
 import '../services/location_service.dart';
 import '../services/platform_utils.dart';
@@ -12,13 +14,9 @@ class BlueprintWizardDialog extends ConsumerStatefulWidget {
   const BlueprintWizardDialog({super.key});
 
   static Future<void> show(BuildContext context) {
-    return showModalBottomSheet(
+    return AppTheme.showAdaptiveSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: isWindowsDesktop ? Colors.transparent : AppTheme.background,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+      maxWidth: 540,
       builder: (_) => const BlueprintWizardDialog(),
     );
   }
@@ -34,13 +32,15 @@ class _BlueprintWizardDialogState extends ConsumerState<BlueprintWizardDialog> {
   final _radiusController = TextEditingController(text: '200');
 
   Color _selectedAccent = AppTheme.projectAccentPalette.first;
-  String _selectedBlueprint = 'g_plus_4'; // 'g_plus_4', 'commercial', 'clone_existing', 'blank'
+  String _selectedBlueprint = 'blank';
   String? _sourceProjectId;
   double? _gpsLat;
   double? _gpsLng;
 
   bool _isFetchingLocation = false;
   bool _isSubmitting = false;
+  String? _nameError;
+  String? _sourceProjectError;
 
   @override
   void dispose() {
@@ -51,6 +51,7 @@ class _BlueprintWizardDialogState extends ConsumerState<BlueprintWizardDialog> {
   }
 
   Future<void> _fetchCurrentLocation() async {
+    final l = AppLocalizations.of(context)!;
     setState(() => _isFetchingLocation = true);
     final pos = await LocationService().getCurrentLocation();
     if (!mounted) return;
@@ -63,48 +64,58 @@ class _BlueprintWizardDialogState extends ConsumerState<BlueprintWizardDialog> {
     });
 
     if (pos == null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not obtain GPS coordinates. Ensure location is enabled.')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(l.gpsUnavailableError)));
     }
   }
 
   Future<void> _submit() async {
+    final l = AppLocalizations.of(context)!;
     final name = _nameController.text.trim();
     if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a project name.')),
-      );
+      setState(() => _nameError = l.enterProjectNameError);
       return;
     }
 
     if (_selectedBlueprint == 'clone_existing' && _sourceProjectId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select an existing project to clone.')),
-      );
+      setState(() {
+        _nameError = null;
+        _sourceProjectError = l.selectProjectToCopyError;
+      });
       return;
     }
 
-    setState(() => _isSubmitting = true);
+    setState(() {
+      _nameError = null;
+      _sourceProjectError = null;
+      _isSubmitting = true;
+    });
+
     try {
       final radius = double.tryParse(_radiusController.text.trim()) ?? 200;
-      await apiClient.post('/projects/clone-template', data: {
-        'name': name,
-        'location': _locationController.text.trim(),
-        'accent_color': AppTheme.colorToHex(_selectedAccent),
-        'geofence_lat': _gpsLat,
-        'geofence_lng': _gpsLng,
-        'geofence_radius_m': radius,
-        'blueprint_type': _selectedBlueprint,
-        'source_project_id': _sourceProjectId,
-      });
+      await apiClient.post(
+        '/projects/clone-template',
+        data: {
+          'name': name,
+          'location': _locationController.text.trim(),
+          'accent_color': AppTheme.colorToHex(_selectedAccent),
+          'geofence_lat': _gpsLat,
+          'geofence_lng': _gpsLng,
+          'geofence_radius_m': radius,
+          'blueprint_type': _selectedBlueprint,
+          'source_project_id': _sourceProjectId,
+        },
+      );
 
       ref.invalidate(projectsProvider);
       if (mounted) Navigator.pop(context);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to create project: ${extractErrorMessage(e)}')),
+          SnackBar(
+            content: Text(l.createProjectFailed(extractErrorMessage(e))),
+          ),
         );
       }
     } finally {
@@ -114,306 +125,352 @@ class _BlueprintWizardDialogState extends ConsumerState<BlueprintWizardDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final l = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
     final projects = ref.watch(projectsProvider).asData?.value ?? const [];
 
-    final content = Padding(
-      padding: EdgeInsets.only(
-        left: 24,
-        right: 24,
-        top: 24,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-      ),
-      child: SingleChildScrollView(
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(context).viewInsets.bottom,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: _selectedAccent.withValues(alpha: 0.18),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(Icons.architecture_rounded, color: _selectedAccent),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Start from Blueprint', style: AppTheme.heading),
-                      Text(
-                        'Create project with pre-seeded flats, milestones & checklists',
-                        style: AppTheme.body.copyWith(color: AppTheme.textSecondary, fontSize: 12),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-
-            // Blueprint selection cards
-            Text('Select Blueprint Template', style: AppTheme.label),
-            const SizedBox(height: 8),
-            _buildBlueprintCard(
-              id: 'g_plus_4',
-              title: 'G+4 Residential Building',
-              subtitle: '8 Flats (101–402) + 5 Common Areas + 9 Milestones + 10-Task Flat Fit-out Checklist',
-              icon: Icons.apartment_rounded,
-            ),
-            const SizedBox(height: 8),
-            _buildBlueprintCard(
-              id: 'commercial',
-              title: 'Commercial Fit-Out',
-              subtitle: '6 Commercial Zones + 6 Fit-out Milestones (HVAC, Core, Life Safety)',
-              icon: Icons.storefront_rounded,
-            ),
-            const SizedBox(height: 8),
-            _buildBlueprintCard(
-              id: 'clone_existing',
-              title: 'Clone from Existing Project',
-              subtitle: 'Copy all Flats, Milestones & Task checklists from an active site',
-              icon: Icons.copy_all_rounded,
-            ),
-            if (_selectedBlueprint == 'clone_existing' && projects.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                decoration: BoxDecoration(
-                  color: AppTheme.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppTheme.textSecondary.withValues(alpha: 0.2)),
-                ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    isExpanded: true,
-                    hint: const Text('Select Project to Clone'),
-                    value: _sourceProjectId,
-                    items: projects.map<DropdownMenuItem<String>>((p) {
-                      return DropdownMenuItem<String>(
-                        value: p['id'].toString(),
-                        child: Text(p['name']?.toString() ?? 'Untitled Project'),
-                      );
-                    }).toList(),
-                    onChanged: (val) => setState(() => _sourceProjectId = val),
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 8),
-            _buildBlueprintCard(
-              id: 'blank',
-              title: 'Blank Canvas',
-              subtitle: 'Start with an empty workspace without pre-seeded milestones',
-              icon: Icons.crop_square_rounded,
-            ),
-
-            const SizedBox(height: 20),
-
-            // Basic Info
-            AppTextField(
-              label: 'Project Name *',
-              hint: 'e.g. Rupayan Aster, Lakeview Tower',
-              controller: _nameController,
-            ),
-            const SizedBox(height: 14),
-            AppTextField(
-              label: 'Site Address / Location',
-              hint: 'e.g. Action Area II, New Town, Kolkata',
-              controller: _locationController,
-            ),
-            const SizedBox(height: 18),
-
-            // Project Identity Accent Color
-            Text('Workspace Accent Color', style: AppTheme.label),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 10,
-              children: AppTheme.projectAccentPalette.map((color) {
-                final isSelected = _selectedAccent == color;
-                return GestureDetector(
-                  onTap: () => setState(() => _selectedAccent = color),
-                  child: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: color,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: isSelected ? (isDark ? Colors.white : Colors.black) : Colors.transparent,
-                        width: 3,
-                      ),
-                      boxShadow: isSelected
-                          ? [
-                              BoxShadow(
-                                color: color.withValues(alpha: 0.5),
-                                blurRadius: 8,
-                                spreadRadius: 1,
-                              ),
-                            ]
-                          : null,
-                    ),
-                    child: isSelected
-                        ? const Icon(Icons.check, color: Colors.white, size: 20)
-                        : null,
-                  ),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 18),
-
-            // GPS Geofencing Pin
-            Text('GPS Geofencing (Optional)', style: AppTheme.label),
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppTheme.surface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppTheme.textSecondary.withValues(alpha: 0.2)),
-              ),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.location_on_outlined, color: _selectedAccent, size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _gpsLat != null
-                              ? 'Lat: ${_gpsLat!.toStringAsFixed(5)}, Lng: ${_gpsLng!.toStringAsFixed(5)}'
-                              : 'No GPS pin set (tap to acquire current site location)',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: _gpsLat != null ? FontWeight.w600 : FontWeight.normal,
-                          ),
-                        ),
-                      ),
-                      if (_isFetchingLocation)
-                        const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      else
-                        TextButton.icon(
-                          onPressed: _fetchCurrentLocation,
-                          icon: const Icon(Icons.my_location, size: 16),
-                          label: Text(_gpsLat == null ? 'Get GPS' : 'Update'),
-                        ),
-                    ],
-                  ),
-                  if (_gpsLat != null) ...[
-                    const Divider(height: 16),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Row(
                       children: [
-                        const Text('Radius (meters):', style: TextStyle(fontSize: 12)),
-                        const SizedBox(width: 12),
-                        SizedBox(
-                          width: 80,
-                          height: 36,
-                          child: TextField(
-                            controller: _radiusController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                              border: OutlineInputBorder(),
-                            ),
-                            style: const TextStyle(fontSize: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                l.createProject,
+                                style: theme.textTheme.titleLarge,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                l.newProjectSubtitle,
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ],
                           ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close),
+                          tooltip: l.cancel,
+                          onPressed: () => Navigator.pop(context),
                         ),
                       ],
                     ),
+                    const SizedBox(height: 18),
+                    AppTextField(
+                      label: l.projectName,
+                      hint: l.projectNameHint,
+                      controller: _nameController,
+                      errorText: _nameError,
+                      textInputAction: TextInputAction.next,
+                    ),
+                    const SizedBox(height: 14),
+                    AppTextField(
+                      label: l.projectLocation,
+                      hint: l.projectLocationHint,
+                      controller: _locationController,
+                      textInputAction: TextInputAction.done,
+                    ),
+                    const SizedBox(height: 18),
+                    Text(
+                      l.projectColorLabel,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: AppTheme.projectAccentPalette.map((color) {
+                        final isSelected = _selectedAccent == color;
+                        return Semantics(
+                          button: true,
+                          selected: isSelected,
+                          label: l.projectColorLabel,
+                          child: InkWell(
+                            onTap: () =>
+                                setState(() => _selectedAccent = color),
+                            customBorder: const CircleBorder(),
+                            child: Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: color,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: isSelected
+                                      ? theme.colorScheme.onSurface
+                                      : Colors.transparent,
+                                  width: 2.5,
+                                ),
+                              ),
+                              child: isSelected
+                                  ? const Icon(
+                                      Icons.check,
+                                      color: Colors.white,
+                                      size: 20,
+                                    )
+                                  : null,
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 18),
+                    Text(
+                      l.templateLabel,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    _TemplateOptionTile(
+                      title: l.templateEmpty,
+                      subtitle: l.templateEmptyDesc,
+                      icon: Icons.check_box_outline_blank_rounded,
+                      selected: _selectedBlueprint == 'blank',
+                      accent: _selectedAccent,
+                      onTap: () => setState(() => _selectedBlueprint = 'blank'),
+                    ),
+                    const SizedBox(height: 8),
+                    _TemplateOptionTile(
+                      title: l.templateResidential,
+                      subtitle: l.templateResidentialDesc,
+                      icon: Icons.apartment_rounded,
+                      selected: _selectedBlueprint == 'g_plus_4',
+                      accent: _selectedAccent,
+                      onTap: () =>
+                          setState(() => _selectedBlueprint = 'g_plus_4'),
+                    ),
+                    const SizedBox(height: 8),
+                    _TemplateOptionTile(
+                      title: l.templateCommercial,
+                      subtitle: l.templateCommercialDesc,
+                      icon: Icons.storefront_outlined,
+                      selected: _selectedBlueprint == 'commercial',
+                      accent: _selectedAccent,
+                      onTap: () =>
+                          setState(() => _selectedBlueprint = 'commercial'),
+                    ),
+                    if (projects.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      _TemplateOptionTile(
+                        title: l.templateCopyExisting,
+                        subtitle: l.templateCopyExistingDesc,
+                        icon: Icons.copy_all_outlined,
+                        selected: _selectedBlueprint == 'clone_existing',
+                        accent: _selectedAccent,
+                        onTap: () => setState(
+                          () => _selectedBlueprint = 'clone_existing',
+                        ),
+                      ),
+                    ],
+                    if (_selectedBlueprint == 'clone_existing' &&
+                        projects.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        initialValue: _sourceProjectId,
+                        isExpanded: true,
+                        decoration: InputDecoration(
+                          hintText: l.selectProjectToCopy,
+                          errorText: _sourceProjectError,
+                        ),
+                        items: projects.map<DropdownMenuItem<String>>((p) {
+                          return DropdownMenuItem<String>(
+                            value: p['id'].toString(),
+                            child: Text(
+                              p['name']?.toString() ?? l.untitled,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          );
+                        }).toList(),
+                        onChanged: (val) => setState(() {
+                          _sourceProjectId = val;
+                          _sourceProjectError = null;
+                        }),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    Theme(
+                      data: theme.copyWith(dividerColor: Colors.transparent),
+                      child: ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        childrenPadding: const EdgeInsets.only(
+                          top: 4,
+                          bottom: 8,
+                        ),
+                        leading: Icon(
+                          Icons.location_on_outlined,
+                          color: _selectedAccent,
+                        ),
+                        title: Text(
+                          l.siteLocationOptional,
+                          style: theme.textTheme.titleMedium,
+                        ),
+                        subtitle: Text(
+                          _gpsLat != null
+                              ? l.gpsCoordsLabel(
+                                  _gpsLat!.toStringAsFixed(4),
+                                  _gpsLng!.toStringAsFixed(4),
+                                )
+                              : l.gpsPinNotSet,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: _isFetchingLocation
+                                      ? null
+                                      : _fetchCurrentLocation,
+                                  icon: _isFetchingLocation
+                                      ? const SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(Icons.my_location, size: 18),
+                                  label: Text(
+                                    _gpsLat == null ? l.getGps : l.updateGps,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_gpsLat != null) ...[
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _radiusController,
+                              keyboardType: TextInputType.number,
+                              decoration: InputDecoration(
+                                labelText: l.gpsRadiusLabel,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ],
+                ),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: AppTheme.outlineColor(context)),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _isSubmitting
+                          ? null
+                          : () => Navigator.pop(context),
+                      child: Text(l.cancel),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: AppButton(
+                      text: l.createProjectButton,
+                      isLoading: _isSubmitting,
+                      onPressed: _submit,
+                    ),
+                  ),
                 ],
               ),
             ),
-
-            const SizedBox(height: 28),
-            _isSubmitting
-                ? const Center(child: CircularProgressIndicator())
-                : AppButton(
-                    text: 'Create Project & Blueprint',
-                    onPressed: _submit,
-                  ),
           ],
         ),
       ),
     );
-
-    if (isWindowsDesktop) {
-      return Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 580, maxHeight: 720),
-          child: Container(
-            decoration: AppTheme.desktopPaneDecoration(context, radius: 24),
-            child: content,
-          ),
-        ),
-      );
-    }
-
-    return content;
   }
+}
 
-  Widget _buildBlueprintCard({
-    required String id,
-    required String title,
-    required String subtitle,
-    required IconData icon,
-  }) {
-    final isSelected = _selectedBlueprint == id;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+class _TemplateOptionTile extends StatelessWidget {
+  const _TemplateOptionTile({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.selected,
+    required this.accent,
+    required this.onTap,
+  });
 
-    return GestureDetector(
-      onTap: () => setState(() => _selectedBlueprint = id),
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? _selectedAccent.withValues(alpha: 0.12)
-              : AppTheme.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected ? _selectedAccent : (isDark ? Colors.white12 : Colors.black12),
-            width: isSelected ? 2 : 1,
-          ),
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final bool selected;
+  final Color accent;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: selected
+          ? accent.withValues(alpha: 0.08)
+          : theme.colorScheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(
+          color: selected ? accent : AppTheme.outlineColor(context),
+          width: selected ? 1.5 : 1,
         ),
-        child: Row(
-          children: [
-            Icon(icon, color: isSelected ? _selectedAccent : AppTheme.textSecondary),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                      fontSize: 13,
-                      color: isSelected ? _selectedAccent : null,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: AppTheme.textSecondary,
-                    ),
-                  ),
-                ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                color: selected ? accent : theme.textTheme.bodySmall?.color,
               ),
-            ),
-            if (isSelected)
-              Icon(Icons.check_circle, color: _selectedAccent, size: 20),
-          ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: selected ? accent : null,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(subtitle, style: theme.textTheme.bodySmall),
+                  ],
+                ),
+              ),
+              if (selected) Icon(Icons.check_circle, color: accent, size: 20),
+            ],
+          ),
         ),
       ),
     );

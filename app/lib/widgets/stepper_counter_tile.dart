@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 
+/// Accessible numeric stepper field with `-` / `+` buttons, optional quick
+/// increment chips, tabular digits, and `min`/`max` clamping.
 class StepperCounterTile extends StatefulWidget {
   final double value;
   final String unit;
@@ -9,6 +11,7 @@ class StepperCounterTile extends StatefulWidget {
   final double step;
   final ValueChanged<double> onChanged;
   final String? label;
+  final List<int> quickIncrements;
 
   const StepperCounterTile({
     super.key,
@@ -19,6 +22,7 @@ class StepperCounterTile extends StatefulWidget {
     this.step = 1,
     required this.onChanged,
     this.label,
+    this.quickIncrements = const [5, 10, 25, 50],
   });
 
   @override
@@ -28,19 +32,30 @@ class StepperCounterTile extends StatefulWidget {
 class _StepperCounterTileState extends State<StepperCounterTile> {
   late TextEditingController _controller;
 
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: _formatValue(widget.value));
+  String _formatVal(double v) {
+    return v == v.truncateToDouble() ? v.toInt().toString() : v.toString();
+  }
+
+  double _clampVal(double raw) {
+    var v = raw;
+    if (v < widget.min) v = widget.min;
+    if (widget.max != null && v > widget.max!) v = widget.max!;
+    return v;
   }
 
   @override
-  void didUpdateWidget(covariant StepperCounterTile oldWidget) {
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: _formatVal(widget.value));
+  }
+
+  @override
+  void didUpdateWidget(StepperCounterTile oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.value != widget.value) {
-      final currentParsed = double.tryParse(_controller.text) ?? 0;
-      if ((currentParsed - widget.value).abs() > 0.001) {
-        _controller.text = _formatValue(widget.value);
+      final parsed = double.tryParse(_controller.text) ?? 0;
+      if ((parsed - widget.value).abs() > 0.001) {
+        _controller.text = _formatVal(widget.value);
       }
     }
   }
@@ -51,25 +66,17 @@ class _StepperCounterTileState extends State<StepperCounterTile> {
     super.dispose();
   }
 
-  String _formatValue(double v) {
-    if (v == v.roundToDouble()) {
-      return v.toInt().toString();
-    }
-    return v.toStringAsFixed(1);
-  }
-
-  void _update(double newValue) {
-    double clamped = newValue < widget.min ? widget.min : newValue;
-    if (widget.max != null && clamped > widget.max!) {
-      clamped = widget.max!;
-    }
-    _controller.text = _formatValue(clamped);
+  void _update(double nextVal) {
+    final clamped = _clampVal(nextVal);
+    _controller.text = _formatVal(clamped);
     widget.onChanged(clamped);
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cs = Theme.of(context).colorScheme;
+    final canDecrement = widget.value > widget.min;
+    final canIncrement = widget.max == null || widget.value < widget.max!;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -77,126 +84,111 @@ class _StepperCounterTileState extends State<StepperCounterTile> {
         if (widget.label != null) ...[
           Text(
             widget.label!,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: cs.onSurfaceVariant,
+            ),
           ),
           const SizedBox(height: 6),
         ],
-        // Main Stepper Control Container (Min 56px height)
         Container(
           constraints: const BoxConstraints(minHeight: 56),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF1E293B) : Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: isDark ? Colors.white12 : Colors.black12),
-          ),
+          decoration: AppTheme.cardDecoration(context),
           child: Row(
             children: [
-              // Minus Button (Circle min 48x48)
-              SizedBox(
-                width: 48,
-                height: 48,
-                child: FilledButton.tonal(
-                  style: FilledButton.styleFrom(
-                    shape: const CircleBorder(),
-                    padding: EdgeInsets.zero,
-                  ),
-                  onPressed: widget.value <= widget.min
-                      ? null
-                      : () => _update(widget.value - widget.step),
-                  child: const Icon(Icons.remove, size: 24),
-                ),
+              IconButton.filledTonal(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                onPressed:
+                    canDecrement ? () => _update(widget.value - widget.step) : null,
+                icon: const Icon(Icons.remove_rounded),
               ),
-              const SizedBox(width: 8),
-
-              // Center editable quantity & unit
               Expanded(
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Flexible(
-                      child: IntrinsicWidth(
+                    IntrinsicWidth(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minWidth: 52),
                         child: TextField(
                           controller: _controller,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: -0.5,
+                          style: AppTheme.tabular(
+                            Theme.of(context).textTheme.titleLarge!.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                           decoration: const InputDecoration(
                             border: InputBorder.none,
-                            contentPadding: EdgeInsets.zero,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
                             isDense: true,
+                            contentPadding: EdgeInsets.symmetric(horizontal: 4),
                           ),
                           onChanged: (text) {
-                            final parsed = double.tryParse(text);
+                            final parsed = double.tryParse(text.trim());
                             if (parsed != null) {
-                              widget.onChanged(parsed < widget.min ? widget.min : parsed);
+                              final clamped = _clampVal(parsed);
+                              widget.onChanged(clamped);
                             }
                           },
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primary.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        widget.unit,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: AppTheme.primary,
+                    if (widget.unit.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.secondarySurfaceColor(context),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          widget.unit,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: cs.onSurfaceVariant,
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-
-              // Plus Button (Circle min 48x48)
-              SizedBox(
-                width: 48,
-                height: 48,
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppTheme.primary,
-                    shape: const CircleBorder(),
-                    padding: EdgeInsets.zero,
-                  ),
-                  onPressed: widget.max != null && widget.value >= widget.max!
-                      ? null
-                      : () => _update(widget.value + widget.step),
-                  child: const Icon(Icons.add, size: 24, color: Colors.white),
-                ),
+              IconButton.filled(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                onPressed:
+                    canIncrement ? () => _update(widget.value + widget.step) : null,
+                icon: const Icon(Icons.add_rounded),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 8),
-
-        // Quick Increment Pills
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [5, 10, 25, 50, 100].map((inc) {
-              return Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: ActionChip(
-                  label: Text('+$inc', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
-                  onPressed: () => _update(widget.value + inc),
+        if (widget.quickIncrements.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: widget.quickIncrements.map((inc) {
+              return ActionChip(
+                label: Text(
+                  '+$inc',
+                  style: AppTheme.tabular(
+                    const TextStyle(fontWeight: FontWeight.w600),
+                  ),
                 ),
+                onPressed: canIncrement ? () => _update(widget.value + inc) : null,
               );
             }).toList(),
           ),
-        ),
+        ],
       ],
     );
   }

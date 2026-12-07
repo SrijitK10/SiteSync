@@ -1,4 +1,5 @@
 // ignore_for_file: avoid_print
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,8 +22,20 @@ class AuthState {
 }
 
 class AuthNotifier extends Notifier<AuthState> {
+  StreamSubscription<String>? _tokenRefreshSubscription;
+
   @override
   AuthState build() {
+    _tokenRefreshSubscription ??=
+        NotificationService().onTokenRefresh.listen((token) {
+      if (state.isAuthenticated) {
+        _syncFcmToken(token);
+      }
+    });
+    ref.onDispose(() {
+      _tokenRefreshSubscription?.cancel();
+      _tokenRefreshSubscription = null;
+    });
     return _bootstrap();
   }
 
@@ -223,6 +236,15 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 
   Future<void> logout() async {
+    try {
+      final token = await NotificationService().getToken();
+      await apiClient.delete(
+        '/users/me/fcm-token',
+        data: token != null ? {'fcm_token': token} : null,
+      );
+    } catch (_) {
+      // Ignore network failure during logout cleanup
+    }
     await _clearStoredSession();
   }
 
@@ -230,13 +252,21 @@ class AuthNotifier extends Notifier<AuthState> {
     try {
       final token = await NotificationService().getToken();
       if (token != null) {
-        await apiClient.patch(
-          '/users/me/fcm-token',
-          data: {'fcm_token': token},
-        );
+        await _syncFcmToken(token);
       }
     } catch (e) {
       print('Failed to update FCM token on backend: $e');
+    }
+  }
+
+  Future<void> _syncFcmToken(String token) async {
+    try {
+      await apiClient.patch(
+        '/users/me/fcm-token',
+        data: {'fcm_token': token},
+      );
+    } catch (e) {
+      print('Failed to sync FCM token on backend: $e');
     }
   }
 

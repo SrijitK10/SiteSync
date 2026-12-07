@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/assistant_message.dart';
 import '../services/api_client.dart';
+import '../services/platform_utils.dart';
 
 class AssistantState {
   final List<AssistantMessage> myMessages;
@@ -60,7 +61,7 @@ class AssistantNotifier extends Notifier<AssistantState> {
       final messages = rawList.map((m) => AssistantMessage.fromJson(m)).toList();
       state = state.copyWith(myMessages: messages, isLoading: false);
     } catch (e) {
-      state = state.copyWith(isLoading: false, error: e.toString());
+      state = state.copyWith(isLoading: false, error: extractErrorMessage(e));
     }
   }
 
@@ -76,7 +77,7 @@ class AssistantNotifier extends Notifier<AssistantState> {
       );
       return newMsg;
     } catch (e) {
-      state = state.copyWith(isSending: false, error: e.toString());
+      state = state.copyWith(isSending: false, error: extractErrorMessage(e));
       return null;
     }
   }
@@ -103,7 +104,7 @@ class AssistantNotifier extends Notifier<AssistantState> {
       );
       return newMsg;
     } catch (e) {
-      state = state.copyWith(isSending: false, error: e.toString());
+      state = state.copyWith(isSending: false, error: extractErrorMessage(e));
       return null;
     }
   }
@@ -127,7 +128,7 @@ class AssistantNotifier extends Notifier<AssistantState> {
       );
       return true;
     } catch (e) {
-      state = state.copyWith(error: e.toString());
+      state = state.copyWith(error: extractErrorMessage(e));
       return false;
     }
   }
@@ -151,7 +152,7 @@ class AssistantNotifier extends Notifier<AssistantState> {
       );
       return true;
     } catch (e) {
-      state = state.copyWith(error: e.toString());
+      state = state.copyWith(error: extractErrorMessage(e));
       return false;
     }
   }
@@ -186,7 +187,7 @@ class AssistantNotifier extends Notifier<AssistantState> {
     } catch (e) {
       state = state.copyWith(
         isSupervisionLoading: false,
-        supervisionError: e.toString(),
+        supervisionError: extractErrorMessage(e),
       );
     }
   }

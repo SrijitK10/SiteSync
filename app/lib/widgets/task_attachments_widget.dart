@@ -10,21 +10,22 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:dio/dio.dart';
+import '../l10n/app_localizations.dart';
 import '../theme/app_theme.dart';
 import '../services/browser_file_opener.dart';
 import '../services/api_client.dart';
-
-const String _cloudName = 'decj8mbhf';
-const String _uploadPreset = 'rupayan';
+import 'photo_upload_sheet.dart';
 
 class TaskAttachmentsWidget extends StatefulWidget {
   final String taskId;
   final bool canEdit;
+  final bool excludeStagedPhotos;
 
   const TaskAttachmentsWidget({
     super.key,
     required this.taskId,
     required this.canEdit,
+    this.excludeStagedPhotos = true,
   });
 
   /// Returns the persistent directory path for a task's files.
@@ -203,11 +204,6 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
     if (url.isEmpty) return false;
     final uri = Uri.tryParse(url);
     return uri != null && !uri.hasScheme;
-  }
-
-  bool _isCloudinaryAttachmentUrl(String url) {
-    final uri = Uri.tryParse(url);
-    return uri?.host.contains('cloudinary.com') ?? false;
   }
 
   Uri? _viewerUriForAttachment(Map<String, dynamic> attachment) {
@@ -459,8 +455,18 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
     try {
       final res = await apiClient.get('/tasks/${widget.taskId}/attachments');
       if (mounted) {
+        final raw = List<dynamic>.from(res.data as List<dynamic>);
+        final filtered = widget.excludeStagedPhotos
+            ? raw.where((item) {
+                if (item is! Map) return true;
+                final isStagedImage =
+                    (item['file_type'] ?? '') == 'image' &&
+                    (item['stage'] ?? '').toString().isNotEmpty;
+                return !isStagedImage;
+              }).toList()
+            : raw;
         setState(() {
-          _attachments = List<dynamic>.from(res.data as List<dynamic>);
+          _attachments = filtered;
           _isLoading = false;
         });
       }
@@ -486,28 +492,36 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
   }
 
   Future<void> _pickAndUpload() async {
-    final choice = await showModalBottomSheet<String>(
+    final l = AppLocalizations.of(context)!;
+    final choice = await AppTheme.showAdaptiveSheet<String>(
       context: context,
+      maxWidth: 420,
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('Pick Images'),
-              onTap: () => Navigator.pop(ctx, 'images'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.attach_file),
-              title: const Text('Pick Files (PDF, Docs)'),
-              onTap: () => Navigator.pop(ctx, 'files'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.camera_alt_outlined),
-              title: const Text('Take Photo'),
-              onTap: () => Navigator.pop(ctx, 'camera'),
-            ),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                minTileHeight: 52,
+                leading: const Icon(Icons.attach_file_rounded),
+                title: Text(l.uploadChoiceFile),
+                onTap: () => Navigator.pop(ctx, 'files'),
+              ),
+              ListTile(
+                minTileHeight: 52,
+                leading: const Icon(Icons.photo_library_outlined),
+                title: Text(l.chooseFromGallery),
+                onTap: () => Navigator.pop(ctx, 'images'),
+              ),
+              ListTile(
+                minTileHeight: 52,
+                leading: const Icon(Icons.camera_alt_outlined),
+                title: Text(l.takePhotoCamera),
+                onTap: () => Navigator.pop(ctx, 'camera'),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -516,22 +530,27 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
 
     List<File> files = [];
 
-    if (choice == 'images') {
-      final picker = ImagePicker();
-      final picked = await picker.pickMultiImage();
-      files = picked.map((x) => File(x.path)).toList();
-    } else if (choice == 'camera') {
-      final picker = ImagePicker();
-      final picked = await picker.pickImage(source: ImageSource.camera);
-      if (picked != null) files = [File(picked.path)];
-    } else {
-      final result = await FilePicker.platform.pickFiles(
-        allowMultiple: true,
-        type: FileType.any,
-      );
-      if (result != null) {
-        files = result.paths.whereType<String>().map((p) => File(p)).toList();
+    try {
+      if (choice == 'images') {
+        final picker = ImagePicker();
+        final picked = await picker.pickMultiImage();
+        files = picked.map((x) => File(x.path)).toList();
+      } else if (choice == 'camera') {
+        final picker = ImagePicker();
+        final picked = await picker.pickImage(source: ImageSource.camera);
+        if (picked != null) files = [File(picked.path)];
+      } else {
+        final result = await FilePicker.platform.pickFiles(
+          allowMultiple: true,
+          type: FileType.any,
+        );
+        if (result != null) {
+          files = result.paths.whereType<String>().map((p) => File(p)).toList();
+        }
       }
+    } catch (_) {
+      if (mounted) _showMessage(l.couldNotOpenFile);
+      return;
     }
 
     if (files.isEmpty) return;
@@ -539,14 +558,15 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
   }
 
   Future<void> _uploadFiles(List<File> files) async {
+    final l = AppLocalizations.of(context)!;
     setState(() {
       _isUploading = true;
       _uploadProgress = 0;
     });
 
     final cloudinary = CloudinaryPublic(
-      _cloudName,
-      _uploadPreset,
+      cloudinaryCloudName,
+      cloudinaryUploadPreset,
       cache: false,
     );
 
@@ -614,9 +634,7 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text(
-                'Failed to upload: ${files[i].path.split('/').last}',
-              ),
+              content: Text(l.uploadFailedFile(files[i].path.split('/').last)),
             ),
           );
         }
@@ -635,32 +653,36 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
   }
 
   Future<void> _renameAttachment(Map<String, dynamic> attachment) async {
+    final l = AppLocalizations.of(context)!;
     final controller = TextEditingController(
       text: attachment['display_name'] ?? '',
     );
 
     final newName = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Rename File'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'Display Name',
-            border: OutlineInputBorder(),
+      builder: (ctx) => ModalDisposeScope(
+        disposables: [controller],
+        child: AlertDialog(
+          title: Text(l.renameFileTitle),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: l.fileNameLabel,
+              border: const OutlineInputBorder(),
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(l.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+              child: Text(l.saveBtn),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('Save'),
-          ),
-        ],
       ),
     );
 
@@ -678,19 +700,25 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
   }
 
   Future<void> _deleteAttachment(Map<String, dynamic> attachment) async {
+    final l = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete File'),
-        content: Text('Delete "${attachment['display_name']}"?'),
+        title: Text(l.deleteFileTitle),
+        content: Text(
+          l.deleteFileConfirm(attachment['display_name']?.toString() ?? ''),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+            child: Text(l.cancel),
           ),
-          TextButton(
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+            ),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+            child: Text(l.delete),
           ),
         ],
       ),
@@ -706,6 +734,7 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
   }
 
   Future<void> _openAttachment(Map<String, dynamic> attachment) async {
+    final l = AppLocalizations.of(context)!;
     final name = _attachmentDisplayName(attachment);
     final originalName = _attachmentOriginalName(attachment);
     final mimeType = _attachmentMimeType(attachment);
@@ -729,8 +758,8 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
           await _openWebAttachment(attachment) ||
           await _openWithBrowserViewer(attachment) ||
           await _openRemoteAttachment(attachment);
-      if (!opened) {
-        _showMessage('Could not open file');
+      if (!opened && mounted) {
+        _showMessage(l.couldNotOpenFile);
       }
       return;
     }
@@ -739,20 +768,8 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
         await _openWithSystemViewer(attachment) ||
         (isOfficeDocument && await _openWithBrowserViewer(attachment));
 
-    if (!opened) {
-      final url = _attachmentUrl(attachment);
-      if (_isPdfFile(originalName) && _isCloudinaryAttachmentUrl(url)) {
-        _showMessage(
-          'This PDF is coming from an older Cloudinary upload that is returning 401. Re-upload the file after updating the app.',
-          duration: const Duration(seconds: 4),
-        );
-        return;
-      }
-
-      final guidance = _isPdfFile(originalName)
-          ? 'Could not open file. Please install a PDF viewer on this device.'
-          : 'Could not open file. Please install a document viewer on this device.';
-      _showMessage(guidance, duration: const Duration(seconds: 3));
+    if (!opened && mounted) {
+      _showMessage(l.couldNotOpenFile, duration: const Duration(seconds: 3));
     }
   }
 
@@ -831,42 +848,46 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Icon(Icons.attach_file, size: 16, color: AppTheme.textSecondary),
-            const SizedBox(width: 4),
-            Text(
-              'Attachments',
-              style: AppTheme.body.copyWith(
-                fontWeight: FontWeight.w600,
-                color: AppTheme.textSecondary,
-              ),
+            Icon(
+              Icons.attach_file_rounded,
+              size: 18,
+              color: cs.onSurfaceVariant,
             ),
-            if (_attachments.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(left: 6),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 1,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.primary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    '${_attachments.length}',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: AppTheme.primary,
+            const SizedBox(width: 6),
+            Text(
+              l.attachmentsTitle,
+              style: Theme.of(
+                context,
+              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            if (_attachments.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: cs.primary.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '${_attachments.length}',
+                  style: AppTheme.tabular(
+                    TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: cs.primary,
                     ),
                   ),
                 ),
               ),
+            ],
             const Spacer(),
             if (widget.canEdit)
               _isUploading
@@ -878,41 +899,21 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
                         strokeWidth: 2,
                       ),
                     )
-                  : InkWell(
-                      onTap: _pickAndUpload,
-                      borderRadius: BorderRadius.circular(16),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primary.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.add, size: 14, color: AppTheme.primary),
-                            const SizedBox(width: 4),
-                            Text(
-                              'Add',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.primary,
-                              ),
-                            ),
-                          ],
-                        ),
+                  : OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
                       ),
+                      onPressed: _pickAndUpload,
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: Text(l.addFileBtn),
                     ),
           ],
         ),
         const SizedBox(height: 8),
         if (_isLoading)
           const Padding(
-            padding: EdgeInsets.all(8),
+            padding: EdgeInsets.all(12),
             child: Center(
               child: SizedBox(
                 width: 20,
@@ -922,45 +923,34 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
             ),
           )
         else if (_attachments.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Text(
-              'No files attached',
-              style: AppTheme.body.copyWith(
-                color: AppTheme.textSecondary,
-                fontSize: 13,
-              ),
-            ),
+          Text(
+            l.noAttachments,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
           )
         else
           ..._attachments.map((a) {
             final att = Map<String, dynamic>.from(a as Map);
             final type = att['file_type'] as String? ?? 'document';
-            final name = att['display_name'] as String? ?? 'File';
+            final name = att['display_name'] as String? ?? l.untitled;
             final size = _formatSize(att['file_size']);
 
             return Padding(
-              padding: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.only(bottom: 8),
               child: InkWell(
                 onTap: () => _openAttachment(att),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.surface,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFFE0E0E0)),
-                  ),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+                  decoration: AppTheme.cardDecoration(context, radius: 10),
                   child: Row(
                     children: [
                       Container(
-                        width: 36,
-                        height: 36,
+                        width: 40,
+                        height: 40,
                         decoration: BoxDecoration(
-                          color: _colorForType(type).withValues(alpha: 0.1),
+                          color: _colorForType(type).withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: type == 'image'
@@ -968,15 +958,14 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
                                 borderRadius: BorderRadius.circular(8),
                                 child: Image.network(
                                   att['url'] ?? '',
-                                  width: 36,
-                                  height: 36,
+                                  width: 40,
+                                  height: 40,
                                   fit: BoxFit.cover,
-                                  errorBuilder: (context, error, stackTrace) =>
-                                      Icon(
-                                        _iconForType(type),
-                                        size: 20,
-                                        color: _colorForType(type),
-                                      ),
+                                  errorBuilder: (_, _, _) => Icon(
+                                    _iconForType(type),
+                                    size: 20,
+                                    color: _colorForType(type),
+                                  ),
                                 ),
                               )
                             : Icon(
@@ -985,16 +974,16 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
                                 color: _colorForType(type),
                               ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
                               name,
-                              style: AppTheme.body.copyWith(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
                               ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -1002,39 +991,59 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
                             if (size.isNotEmpty)
                               Text(
                                 size,
-                                style: AppTheme.body.copyWith(
-                                  fontSize: 11,
-                                  color: AppTheme.textSecondary,
+                                style: AppTheme.tabular(
+                                  TextStyle(
+                                    fontSize: 12,
+                                    color: cs.onSurfaceVariant,
+                                  ),
                                 ),
                               ),
                           ],
                         ),
                       ),
-                      if (widget.canEdit) ...[
-                        InkWell(
-                          onTap: () => _renameAttachment(att),
-                          child: Padding(
-                            padding: const EdgeInsets.all(4),
-                            child: Icon(
-                              Icons.edit_outlined,
-                              size: 16,
-                              color: AppTheme.primary,
+                      if (widget.canEdit)
+                        PopupMenuButton<String>(
+                          tooltip: l.moreActionsLabel,
+                          icon: const Icon(Icons.more_vert_rounded),
+                          onSelected: (value) {
+                            if (value == 'rename') {
+                              _renameAttachment(att);
+                            } else if (value == 'delete') {
+                              _deleteAttachment(att);
+                            }
+                          },
+                          itemBuilder: (ctx) => [
+                            PopupMenuItem(
+                              value: 'rename',
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.edit_outlined, size: 18),
+                                  const SizedBox(width: 10),
+                                  Text(l.renameBtn),
+                                ],
+                              ),
                             ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        InkWell(
-                          onTap: () => _deleteAttachment(att),
-                          child: const Padding(
-                            padding: EdgeInsets.all(4),
-                            child: Icon(
-                              Icons.delete_outline,
-                              size: 16,
-                              color: Colors.red,
+                            PopupMenuItem(
+                              value: 'delete',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.delete_outline_rounded,
+                                    size: 18,
+                                    color: Theme.of(ctx).colorScheme.error,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    l.delete,
+                                    style: TextStyle(
+                                      color: Theme.of(ctx).colorScheme.error,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
+                          ],
                         ),
-                      ],
                     ],
                   ),
                 ),
@@ -1062,13 +1071,16 @@ class _TextAttachmentViewerScreen extends StatelessWidget {
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
       body: Container(
-        color: AppTheme.background,
+        color: Theme.of(context).scaffoldBackgroundColor,
         width: double.infinity,
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: SelectableText(
             content,
-            style: AppTheme.body.copyWith(fontFamily: 'monospace', height: 1.5),
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              fontFamily: 'monospace',
+              height: 1.5,
+            ),
           ),
         ),
       ),

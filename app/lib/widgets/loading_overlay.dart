@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '../theme/app_theme.dart';
 
 class LoadingOverlay extends StatelessWidget {
   final Widget child;
@@ -20,7 +19,9 @@ class LoadingOverlay extends StatelessWidget {
           Container(
             color: Colors.black.withAlpha(77),
             child: Center(
-              child: CircularProgressIndicator(color: AppTheme.accent),
+              child: CircularProgressIndicator(
+                color: Theme.of(context).colorScheme.primary,
+              ),
             ),
           ),
       ],

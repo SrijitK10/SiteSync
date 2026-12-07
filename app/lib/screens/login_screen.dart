@@ -1,16 +1,17 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:firebase_auth/firebase_auth.dart' as fb;
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../theme/app_theme.dart';
+
+import '../l10n/app_localizations.dart';
+import '../services/phone_auth_service.dart';
+import '../services/platform_utils.dart';
+import '../state/auth_provider.dart';
 import '../widgets/app_button.dart';
 import '../widgets/app_card.dart';
+import '../widgets/app_text_field.dart';
 import '../widgets/desktop_auth_shell.dart';
-import '../state/auth_provider.dart';
-import '../services/platform_utils.dart';
-import '../services/phone_auth_service.dart';
-import '../l10n/app_localizations.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -20,10 +21,9 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
-  // Shared
   bool _isLoading = false;
 
-  // Phone OTP (Android)
+  // Phone OTP (Android & Web)
   final _phoneController = TextEditingController();
   final _otpController = TextEditingController();
   bool _otpSent = false;
@@ -33,20 +33,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _preferRecaptcha = false;
   fb.ConfirmationResult? _webConfirmationResult;
 
-  // Email + Password (iOS)
+  // Email + Password (iOS / macOS / Windows)
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
-
-  // ── PHONE OTP FLOW (Android) ──────────────────────────────────
 
   void _sendOTP() async {
     final l = AppLocalizations.of(context)!;
     final phone = _phoneController.text.trim();
     if (phone.isEmpty || phone.length < 10) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(l.validMobileError)));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l.validMobileError)),
+      );
       return;
     }
 
@@ -55,7 +53,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     try {
       if (kIsWeb) {
-        final confirmationResult = await fb.FirebaseAuth.instance.signInWithPhoneNumber(fullPhone);
+        final confirmationResult =
+            await fb.FirebaseAuth.instance.signInWithPhoneNumber(fullPhone);
         if (mounted) {
           setState(() {
             _isLoading = false;
@@ -65,7 +64,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           });
           _startResendTimer();
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('OTP sent. Please check your messages.')),
+            SnackBar(content: Text(l.otpSentNotice)),
           );
         }
       } else {
@@ -75,18 +74,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           verificationCompleted: (fb.PhoneAuthCredential credential) async {
             await _signInWithCredential(credential);
           },
-          verificationFailed:
-              (
-                fb.FirebaseAuthException e, {
-                required bool usedRecaptchaFallback,
-              }) {
-                if (mounted) {
-                  setState(() => _isLoading = false);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(extractErrorMessage(e))),
-                  );
-                }
-              },
+          verificationFailed: (
+            fb.FirebaseAuthException e, {
+            required bool usedRecaptchaFallback,
+          }) {
+            if (mounted) {
+              setState(() => _isLoading = false);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(extractErrorMessage(e))),
+              );
+            }
+          },
           codeSent: (String verificationId, int? resendToken) {
             if (mounted) {
               setState(() {
@@ -98,7 +96,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               });
               _startResendTimer();
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('OTP sent. Please check your messages.')),
+                SnackBar(content: Text(l.otpSentNotice)),
               );
             }
           },
@@ -118,9 +116,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(extractErrorMessage(e))),
+        );
       }
     }
   }
@@ -138,9 +136,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final l = AppLocalizations.of(context)!;
     final otp = _otpController.text.trim();
     if (otp.length != 6) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(l.enterOTPError)));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l.enterOTPError)),
+      );
       return;
     }
 
@@ -165,17 +163,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(extractErrorMessage(e))),
+        );
       }
     }
   }
 
   Future<void> _signInWithCredential(fb.PhoneAuthCredential credential) async {
     try {
-      final userCredential = await fb.FirebaseAuth.instance
-          .signInWithCredential(credential);
+      final userCredential =
+          await fb.FirebaseAuth.instance.signInWithCredential(credential);
       final idToken = await userCredential.user?.getIdToken();
 
       if (idToken != null && mounted) {
@@ -184,14 +182,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(extractErrorMessage(e))),
+        );
       }
     }
   }
-
-  // ── EMAIL + PASSWORD FLOW (iOS) ───────────────────────────────
 
   void _loginWithPassword() async {
     final l = AppLocalizations.of(context)!;
@@ -199,15 +195,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final password = _passwordController.text;
 
     if (email.isEmpty || !email.contains('@')) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(l.validEmailError)));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l.validEmailError)),
+      );
       return;
     }
     if (password.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(l.enterPasswordError)));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l.enterPasswordError)),
+      );
       return;
     }
 
@@ -218,14 +214,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(extractErrorMessage(e))),
+        );
       }
     }
   }
-
-  // ──────────────────────────────────────────────────────────────
 
   @override
   void dispose() {
@@ -238,91 +232,68 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context)!;
     final showPasswordAuth = usesPasswordAuth;
+    final isWide = MediaQuery.of(context).size.width >= 640;
 
-    if (isWindowsDesktop) {
+    if (isWide || isWindowsDesktop) {
       return DesktopAuthShell(
         logoAsset: 'assets/images/rppl.png',
-        title: 'Welcome back',
-        subtitle:
-            'Access projects, tasks, and team activity through a Windows workspace tuned for fast desktop navigation.',
-        panelTitle: 'Project operations with a clearer desktop rhythm',
-        panelSubtitle:
-            'This Windows experience emphasizes calm hierarchy, stronger contrast, and faster movement between the decisions your team makes every day.',
-        highlights: const [
-          DesktopAuthHighlight(
-            icon: Icons.dashboard_customize_rounded,
-            title: 'Focused layouts',
-            description:
-                'Stronger spacing and clearer grouping reduce scan time across dense project screens.',
-          ),
-          DesktopAuthHighlight(
-            icon: Icons.speed_rounded,
-            title: 'Faster actions',
-            description:
-                'Desktop-friendly controls keep common actions obvious without crowding the interface.',
-          ),
-          DesktopAuthHighlight(
-            icon: Icons.visibility_rounded,
-            title: 'Better visibility',
-            description:
-                'More deliberate contrast and surfacing make key information easier to track at a glance.',
-          ),
-        ],
+        title: l.welcomeBack,
+        subtitle: l.signInToContinue,
         form: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: _buildEmailPasswordFlow(showForgotPassword: false),
+          children: showPasswordAuth
+              ? _buildEmailPasswordFlow(l, showForgotPassword: !isWindowsDesktop)
+              : _buildPhoneOTPFlow(l),
         ),
-        footer: Text(
-          'Use the email and password provisioned for your account. Password recovery is handled through verified mobile recovery flows.',
-          style: AppTheme.body.copyWith(
-            color: AppTheme.textSecondary,
-            height: 1.45,
-          ),
-        ),
+        footer: showPasswordAuth
+            ? null
+            : Text(
+                l.recaptchaNotice,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
       );
     }
 
-    final screenHeight = MediaQuery.of(context).size.height;
-    final isCompact = screenHeight < 720;
-    final logoHeight = isCompact ? 68.0 : 96.0;
-    final logoSpacing = isCompact ? 20.0 : 36.0;
-    final cardPadding = EdgeInsets.symmetric(
-      vertical: isCompact ? 24.0 : 32.0,
-      horizontal: isCompact ? 20.0 : 24.0,
-    );
+    final theme = Theme.of(context);
+    final isCompact = MediaQuery.of(context).size.height < 720;
 
     return Scaffold(
-      backgroundColor: AppTheme.background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: EdgeInsets.all(isCompact ? 16.0 : 24.0),
+            padding: EdgeInsets.all(isCompact ? 16 : 24),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 450),
+              constraints: const BoxConstraints(maxWidth: 420),
               child: AppCard(
-                padding: cardPadding,
+                padding: EdgeInsets.symmetric(
+                  vertical: isCompact ? 24 : 28,
+                  horizontal: isCompact ? 20 : 24,
+                ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Image.asset(
-                      'assets/images/rppl.png',
-                      height: logoHeight,
-                      fit: BoxFit.contain,
+                    Center(
+                      child: Image.asset(
+                        'assets/images/rppl.png',
+                        height: isCompact ? 64 : 80,
+                        fit: BoxFit.contain,
+                      ),
                     ),
-                    SizedBox(height: logoSpacing),
-
+                    SizedBox(height: isCompact ? 20 : 28),
                     if (showPasswordAuth)
-                      ..._buildEmailPasswordFlow()
-                    else
-                      ..._buildPhoneOTPFlow(),
-                    if (!showPasswordAuth) ...[
+                      ..._buildEmailPasswordFlow(l)
+                    else ...[
+                      ..._buildPhoneOTPFlow(l),
                       const SizedBox(height: 16),
                       Text(
-                        'This site is protected by reCAPTCHA and the Google Privacy Policy and Terms of Service apply.',
+                        l.recaptchaNotice,
                         textAlign: TextAlign.center,
-                        style: AppTheme.label.copyWith(fontSize: 10),
+                        style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
                       ),
                     ],
                   ],
@@ -335,43 +306,28 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     );
   }
 
-  // ── PHONE OTP UI (Android) ────────────────────────────────────
+  List<Widget> _buildPhoneOTPFlow(AppLocalizations l) {
+    final theme = Theme.of(context);
 
-  List<Widget> _buildPhoneOTPFlow() {
-    final l = AppLocalizations.of(context)!;
     if (!_otpSent) {
       return [
-        Text(l.mobileNumber, style: AppTheme.label),
-        const SizedBox(height: 8),
-        TextField(
+        AppTextField(
+          label: l.mobileNumber,
+          hint: l.mobileNumberHint,
           controller: _phoneController,
           keyboardType: TextInputType.phone,
           maxLength: 10,
-          style: AppTheme.body,
-          decoration: InputDecoration(
-            prefixText: '+91  ',
-            prefixStyle: AppTheme.body.copyWith(fontWeight: FontWeight.bold),
-            hintText: l.mobileNumberHint,
-            counterText: '',
-            filled: true,
-            fillColor: AppTheme.background,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide.none,
-            ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 14,
-            ),
-          ),
+          prefixText: '+91  ',
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => _sendOTP(),
         ),
-        const SizedBox(height: 24),
-        AppButton(text: l.sendOTP, isLoading: _isLoading, onPressed: _sendOTP),
         const SizedBox(height: 20),
+        AppButton(text: l.sendOTP, isLoading: _isLoading, onPressed: _sendOTP),
+        const SizedBox(height: 16),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Text(l.dontHaveAccount),
+            Text(l.dontHaveAccount, style: theme.textTheme.bodyMedium),
             TextButton(
               onPressed: () => context.go('/signup'),
               child: Text(l.signUp),
@@ -379,125 +335,103 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           ],
         ),
       ];
-    } else {
-      return [
-        Text(
-          'OTP sent to +91 ${_phoneController.text}',
-          textAlign: TextAlign.center,
-          style: AppTheme.body.copyWith(color: AppTheme.textSecondary),
-        ),
-        const SizedBox(height: 20),
-        Text(l.enterOTP, style: AppTheme.label),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _otpController,
-          keyboardType: TextInputType.number,
-          maxLength: 6,
-          textAlign: TextAlign.center,
-          style: AppTheme.heading.copyWith(fontSize: 24, letterSpacing: 8),
-          decoration: InputDecoration(
-            counterText: '',
-            filled: true,
-            fillColor: AppTheme.background,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide.none,
-            ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 14,
-            ),
-          ),
-        ),
-        const SizedBox(height: 24),
-        AppButton(
-          text: l.verifySignIn,
-          isLoading: _isLoading,
-          onPressed: _verifyOTP,
-        ),
-        const SizedBox(height: 16),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            TextButton(
-              onPressed: () {
-                setState(() {
-                  _otpSent = false;
-                  _otpController.clear();
-                });
-              },
-              child: Text(l.changeNumber),
-            ),
-            const SizedBox(width: 16),
-            TextButton(
-              onPressed: _resendCountdown > 0 ? null : _sendOTP,
-              child: Text(
-                _resendCountdown > 0
-                    ? l.resendIn(_resendCountdown)
-                    : l.resendOTP,
-              ),
-            ),
-          ],
-        ),
-      ];
     }
-  }
 
-  // ── EMAIL + PASSWORD UI (iOS) ─────────────────────────────────
-
-  List<Widget> _buildEmailPasswordFlow({bool showForgotPassword = true}) {
-    final l = AppLocalizations.of(context)!;
     return [
-      Text(l.emailAddress, style: AppTheme.label),
-      const SizedBox(height: 8),
-      TextField(
-        controller: _emailController,
-        keyboardType: TextInputType.emailAddress,
-        style: AppTheme.body,
-        decoration: InputDecoration(
-          hintText: l.emailHint,
-          filled: true,
-          fillColor: AppTheme.background,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none,
-          ),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 14,
-          ),
+      Text(
+        l.otpSentTo(_phoneController.text.trim()),
+        textAlign: TextAlign.center,
+        style: theme.textTheme.bodyMedium?.copyWith(
+          color: theme.textTheme.bodySmall?.color,
         ),
+      ),
+      const SizedBox(height: 16),
+      Text(
+        l.enterOTP,
+        style: theme.textTheme.labelMedium?.copyWith(
+          fontWeight: FontWeight.w600,
+          color: theme.colorScheme.onSurface,
+        ),
+      ),
+      const SizedBox(height: 6),
+      TextField(
+        controller: _otpController,
+        keyboardType: TextInputType.number,
+        maxLength: 6,
+        textAlign: TextAlign.center,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _verifyOTP(),
+        style: theme.textTheme.titleLarge?.copyWith(
+          fontSize: 22,
+          letterSpacing: 8,
+        ),
+        decoration: const InputDecoration(counterText: ''),
       ),
       const SizedBox(height: 20),
-      Text(l.password, style: AppTheme.label),
-      const SizedBox(height: 8),
-      TextField(
-        controller: _passwordController,
-        obscureText: _obscurePassword,
-        style: AppTheme.body,
-        decoration: InputDecoration(
-          hintText: l.passwordHint,
-          filled: true,
-          fillColor: AppTheme.background,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none,
+      AppButton(
+        text: l.verifySignIn,
+        isLoading: _isLoading,
+        onPressed: _verifyOTP,
+      ),
+      const SizedBox(height: 12),
+      Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 8,
+        children: [
+          TextButton(
+            onPressed: () {
+              setState(() {
+                _otpSent = false;
+                _otpController.clear();
+              });
+            },
+            child: Text(l.changeNumber),
           ),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 14,
-          ),
-          suffixIcon: IconButton(
-            icon: Icon(
-              _obscurePassword ? Icons.visibility_off : Icons.visibility,
+          TextButton(
+            onPressed: _resendCountdown > 0 ? null : _sendOTP,
+            child: Text(
+              _resendCountdown > 0
+                  ? l.resendIn(_resendCountdown)
+                  : l.resendOTP,
             ),
-            onPressed: () =>
-                setState(() => _obscurePassword = !_obscurePassword),
           ),
+        ],
+      ),
+    ];
+  }
+
+  List<Widget> _buildEmailPasswordFlow(
+    AppLocalizations l, {
+    bool showForgotPassword = true,
+  }) {
+    final theme = Theme.of(context);
+
+    return [
+      AppTextField(
+        label: l.emailAddress,
+        hint: l.emailHint,
+        controller: _emailController,
+        keyboardType: TextInputType.emailAddress,
+        textInputAction: TextInputAction.next,
+      ),
+      const SizedBox(height: 16),
+      AppTextField(
+        label: l.password,
+        hint: l.passwordHint,
+        controller: _passwordController,
+        isPassword: _obscurePassword,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _loginWithPassword(),
+        suffixIcon: IconButton(
+          icon: Icon(
+            _obscurePassword ? Icons.visibility_off : Icons.visibility,
+          ),
+          onPressed: () =>
+              setState(() => _obscurePassword = !_obscurePassword),
         ),
       ),
-      const SizedBox(height: 8),
-      if (showForgotPassword)
+      if (showForgotPassword) ...[
+        const SizedBox(height: 4),
         Align(
           alignment: Alignment.centerRight,
           child: TextButton(
@@ -505,17 +439,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             child: Text(l.forgotPassword),
           ),
         ),
-      SizedBox(height: showForgotPassword ? 16 : 12),
+      ],
+      const SizedBox(height: 16),
       AppButton(
         text: l.signIn,
         isLoading: _isLoading,
         onPressed: _loginWithPassword,
       ),
-      const SizedBox(height: 20),
+      const SizedBox(height: 16),
       Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Text(l.dontHaveAccount),
+          Text(l.dontHaveAccount, style: theme.textTheme.bodyMedium),
           TextButton(
             onPressed: () => context.go('/signup'),
             child: Text(l.signUp),

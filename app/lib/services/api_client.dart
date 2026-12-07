@@ -32,7 +32,7 @@ bool isUnauthorizedError(Object error) {
 
 String get _resolvedBaseUrl {
   const bool useLocal = bool.fromEnvironment('LOCAL_BACKEND', defaultValue: true);
-  if (!useLocal) return 'https://rupayan.onrender.com';
+  if (!useLocal) return 'https://sitesync-backend.vercel.app';
   if (kIsWeb) return 'http://localhost:3000';
   // For physical Android devices via USB (with `adb reverse tcp:3000 tcp:3000`)
   // and local emulators, localhost:3000 forwards directly to the Mac host.

@@ -1,33 +1,42 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class AppTheme {
   static const Color _lightPrimary = Color(0xFF16324F);
   static const Color _lightAccent = Color(0xFFD79A45);
-  static const Color _lightBackground = Color(0xFFF2F5F9);
-  static const Color _lightSurface = Color(0xFFFFFEFE);
-  static const Color _lightTextPrimary = Color(0xFF162235);
-  static const Color _lightTextSecondary = Color(0xFF66758B);
+  static const Color _lightBackground = Color(0xFFF4F6F9);
+  static const Color _lightSurface = Color(0xFFFFFFFF);
+  static const Color _lightSurfaceSecondary = Color(0xFFEBF0F6);
+  static const Color _lightOutline = Color(0xFFD8E0EB);
+  static const Color _lightTextPrimary = Color(0xFF132033);
+  static const Color _lightTextSecondary = Color(0xFF52627A);
 
   static const Color _darkPrimary = Color(0xFF8FB8FF);
   static const Color _darkAccent = Color(0xFFFFC978);
-  static const Color _darkBackground = Color(0xFF09111F);
-  static const Color _darkSurface = Color(0xFF0F1B30);
-  static const Color _darkTextPrimary = Color(0xFFF4F7FC);
-  static const Color _darkTextSecondary = Color(0xFFA7B5CB);
+  static const Color _darkBackground = Color(0xFF0B1320);
+  static const Color _darkSurface = Color(0xFF131E30);
+  static const Color _darkSurfaceSecondary = Color(0xFF19273D);
+  static const Color _darkOutline = Color(0xFF243247);
+  static const Color _darkTextPrimary = Color(0xFFF3F6FB);
+  static const Color _darkTextSecondary = Color(0xFF9FB0C8);
 
-  static const Color success = Color(0xFF27AE60);
-  static const Color warning = Color(0xFFF39C12);
-  static const Color danger = Color(0xFFE74C3C);
+  static const Color success = Color(0xFF1F8A4D);
+  static const Color warning = Color(0xFFB45309);
+  static const Color danger = Color(0xFFC8322B);
 
-  /// Standard brand identity accent strip palette for active projects
+  static const Color darkSuccess = Color(0xFF4ADE80);
+  static const Color darkWarning = Color(0xFFFBBF24);
+  static const Color darkDanger = Color(0xFFF87171);
+
+  /// Standard brand identity accent strip palette for active projects.
   static const List<Color> projectAccentPalette = [
     Color(0xFF1E3A8A), // Deep Navy Blue
     Color(0xFF0F766E), // Dark Teal
     Color(0xFFB45309), // Amber Brown
     Color(0xFF6D28D9), // Purple
-    Color(0xFFBE123C), // Rose / Crimson
+    Color(0xFFBE123C), // Crimson
     Color(0xFF15803D), // Forest Green
   ];
 
@@ -54,117 +63,94 @@ class AppTheme {
     return '#${value.toRadixString(16).padLeft(6, '0').toUpperCase()}';
   }
 
-  static bool _isDark = false;
-
   static bool get _isWindowsDesktopPlatform {
     if (kIsWeb) return false;
     return defaultTargetPlatform == TargetPlatform.windows;
   }
 
-  static void syncWithContext(BuildContext context) {
-    _isDark = Theme.of(context).brightness == Brightness.dark;
+  static Color outlineColor(BuildContext context) {
+    return Theme.of(context).brightness == Brightness.dark
+        ? _darkOutline
+        : _lightOutline;
   }
 
-  static Color get primary => _isDark ? _darkPrimary : _lightPrimary;
-  static Color get accent => _isDark ? _darkAccent : _lightAccent;
-  static Color get background => _isDark ? _darkBackground : _lightBackground;
-  static Color get surface => _isDark ? _darkSurface : _lightSurface;
-  static Color get textPrimary =>
-      _isDark ? _darkTextPrimary : _lightTextPrimary;
-  static Color get textSecondary =>
-      _isDark ? _darkTextSecondary : _lightTextSecondary;
-
-  static TextStyle get heading => GoogleFonts.inter(
-    fontSize: 20,
-    fontWeight: FontWeight.w600,
-    color: textPrimary,
-  );
-
-  static TextStyle get body => GoogleFonts.inter(
-    fontSize: 14,
-    fontWeight: FontWeight.w400,
-    color: textPrimary,
-  );
-
-  static TextStyle get label => GoogleFonts.inter(
-    fontSize: 12,
-    fontWeight: FontWeight.w500,
-    letterSpacing: 1.0,
-    color: textSecondary,
-  );
-
-  static Gradient windowBackdropGradient(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: isDark
-          ? const [Color(0xFF09111F), Color(0xFF0E1A2F), Color(0xFF122038)]
-          : const [Color(0xFFF1F5F9), Color(0xFFE8EEF5), Color(0xFFF8FAFC)],
-      stops: const [0.0, 0.5, 1.0],
-    );
+  static Color secondarySurfaceColor(BuildContext context) {
+    return Theme.of(context).brightness == Brightness.dark
+        ? _darkSurfaceSecondary
+        : _lightSurfaceSecondary;
   }
 
-  static BoxDecoration desktopPaneDecoration(
+  static Color statusSuccess(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark ? darkSuccess : success;
+
+  static Color statusWarning(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark ? darkWarning : warning;
+
+  static Color statusDanger(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark ? darkDanger : danger;
+
+  static TextStyle tabular(TextStyle base) =>
+      base.copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+
+  static BoxDecoration cardDecoration(
     BuildContext context, {
-    double radius = 24,
-    bool emphasized = false,
+    double radius = 12,
+    Color? color,
+    Color? borderColor,
+    double borderWidth = 1.0,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final panelColor = isDark
-        ? const Color(0xFF0F1B2E)
-        : const Color(0xFFFFFFFF);
-
     return BoxDecoration(
-      color: panelColor,
+      color: color ?? (isDark ? _darkSurface : _lightSurface),
       borderRadius: BorderRadius.circular(radius),
       border: Border.all(
-        color: isDark
-            ? Colors.white.withValues(alpha: 0.08)
-            : Colors.black.withValues(alpha: 0.06),
-        width: 1.0,
+        color: borderColor ?? (isDark ? _darkOutline : _lightOutline),
+        width: borderWidth,
       ),
-      boxShadow: [
-        BoxShadow(
-          color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.04),
-          blurRadius: emphasized ? 20 : 10,
-          offset: Offset(0, emphasized ? 8 : 4),
-        ),
-      ],
     );
   }
 
-  static Widget buildGlassContainer(
-    BuildContext context, {
-    required Widget child,
-    double radius = 20,
-    bool emphasized = false,
-    EdgeInsetsGeometry? padding,
+  /// Presents a centered Material dialog on wide screens (`>= 640dp`) and a
+  /// modal bottom sheet on compact screens.
+  static Future<T?> showAdaptiveSheet<T>({
+    required BuildContext context,
+    required WidgetBuilder builder,
+    double maxWidth = 560,
   }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    
-    return Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        color: isDark 
-            ? const Color(0xFF132035) 
-            : const Color(0xFFFFFFFF),
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(
-          color: isDark 
-              ? Colors.white.withValues(alpha: 0.08) 
-              : Colors.black.withValues(alpha: 0.06),
-          width: 1.0,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.04),
-            blurRadius: emphasized ? 16 : 8,
-            offset: Offset(0, emphasized ? 6 : 2),
+    final isWide = MediaQuery.of(context).size.width >= 640;
+    if (isWide) {
+      return showDialog<T>(
+        context: context,
+        useRootNavigator: true,
+        builder: (ctx) => Dialog(
+          insetPadding: const EdgeInsets.all(24),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
           ),
-        ],
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: maxWidth,
+              maxHeight: MediaQuery.of(ctx).size.height * 0.88,
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: builder(ctx),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return showModalBottomSheet<T>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      child: child,
+      builder: (ctx) => SafeArea(top: false, child: builder(ctx)),
     );
   }
 
@@ -178,9 +164,15 @@ class AppTheme {
     final primary = isDark ? _darkPrimary : _lightPrimary;
     final secondary = isDark ? _darkAccent : _lightAccent;
     final surface = isDark ? _darkSurface : _lightSurface;
+    final secondarySurface = isDark
+        ? _darkSurfaceSecondary
+        : _lightSurfaceSecondary;
+    final outline = isDark ? _darkOutline : _lightOutline;
     final background = isDark ? _darkBackground : _lightBackground;
     final textPrimary = isDark ? _darkTextPrimary : _lightTextPrimary;
     final textSecondary = isDark ? _darkTextSecondary : _lightTextSecondary;
+    final err = isDark ? darkDanger : danger;
+
     final colorScheme =
         ColorScheme.fromSeed(
           seedColor: primary,
@@ -190,14 +182,17 @@ class AppTheme {
           onPrimary: isDark ? _darkBackground : _lightSurface,
           secondary: secondary,
           onSecondary: _lightPrimary,
-          error: danger,
-          onError: _lightSurface,
+          error: err,
+          onError: isDark ? _darkBackground : _lightSurface,
           surface: surface,
           onSurface: textPrimary,
+          surfaceContainerHighest: secondarySurface,
+          outline: outline,
+          outlineVariant: outline,
         );
 
-    final shapeRadius = isWindows ? 18.0 : 12.0;
-    final buttonRadius = isWindows ? 18.0 : 14.0;
+    const shapeRadius = 10.0;
+    const buttonRadius = 10.0;
 
     final baseTextTheme = GoogleFonts.interTextTheme(
       ThemeData(brightness: brightness, useMaterial3: true).textTheme,
@@ -210,70 +205,134 @@ class AppTheme {
       primaryColor: primary,
       colorScheme: colorScheme,
       canvasColor: background,
-      dividerColor: textSecondary.withValues(alpha: 0.18),
-      shadowColor: Colors.black.withValues(alpha: isDark ? 0.4 : 0.12),
+      dividerColor: outline,
+      shadowColor: Colors.black.withValues(alpha: isDark ? 0.28 : 0.08),
       cardColor: surface,
-      visualDensity: isWindows
-          ? const VisualDensity(horizontal: 0, vertical: 0)
-          : VisualDensity.adaptivePlatformDensity,
+      visualDensity: VisualDensity.standard,
       appBarTheme: AppBarTheme(
-        backgroundColor: surface.withValues(alpha: isWindows ? 0.72 : 1),
+        backgroundColor: surface,
         foregroundColor: textPrimary,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
-        centerTitle: true,
-        toolbarHeight: isWindows ? 72 : null,
+        scrolledUnderElevation: 0,
+        centerTitle: false,
+        toolbarHeight: isWindows ? 64 : kToolbarHeight,
         iconTheme: IconThemeData(color: textPrimary),
-        titleTextStyle: GoogleFonts.inter(
-          fontSize: 20,
+        actionsIconTheme: IconThemeData(color: textPrimary),
+        systemOverlayStyle: SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+          statusBarBrightness: brightness,
+        ),
+        shape: Border(bottom: BorderSide(color: outline, width: 1)),
+        titleTextStyle: baseTextTheme.titleLarge?.copyWith(
+          fontSize: 18,
           fontWeight: FontWeight.w600,
           color: textPrimary,
         ),
       ),
+      cardTheme: CardThemeData(
+        color: surface,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: outline),
+        ),
+      ),
+      dividerTheme: DividerThemeData(color: outline, thickness: 1, space: 1),
       textTheme: baseTextTheme.copyWith(
         displayLarge: baseTextTheme.displayLarge?.copyWith(
-          fontSize: 20,
+          fontSize: 22,
+          fontWeight: FontWeight.w700,
+          color: textPrimary,
+        ),
+        titleLarge: baseTextTheme.titleLarge?.copyWith(
+          fontSize: 18,
           fontWeight: FontWeight.w600,
+          color: textPrimary,
+        ),
+        titleMedium: baseTextTheme.titleMedium?.copyWith(
+          fontSize: 15,
+          fontWeight: FontWeight.w600,
+          color: textPrimary,
         ),
         bodyLarge: baseTextTheme.bodyLarge?.copyWith(
           fontSize: 14,
           fontWeight: FontWeight.w400,
+          color: textPrimary,
+        ),
+        bodyMedium: baseTextTheme.bodyMedium?.copyWith(
+          fontSize: 14,
+          fontWeight: FontWeight.w400,
+          color: textPrimary,
+        ),
+        bodySmall: baseTextTheme.bodySmall?.copyWith(
+          fontSize: 12,
+          fontWeight: FontWeight.w400,
+          color: textSecondary,
         ),
         labelLarge: baseTextTheme.labelLarge?.copyWith(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: textPrimary,
+        ),
+        labelMedium: baseTextTheme.labelMedium?.copyWith(
           fontSize: 12,
           fontWeight: FontWeight.w500,
-          letterSpacing: 1.0,
           color: textSecondary,
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: isDark ? const Color(0xFF152338) : surface,
+        fillColor: secondarySurface,
         hintStyle: GoogleFonts.inter(
           fontSize: 14,
           fontWeight: FontWeight.w400,
           color: textSecondary,
         ),
         labelStyle: GoogleFonts.inter(
-          fontSize: 12,
+          fontSize: 13,
           fontWeight: FontWeight.w500,
           color: textSecondary,
         ),
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
+          horizontal: 14,
           vertical: 14,
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(shapeRadius),
-          borderSide: BorderSide.none,
+          borderSide: BorderSide(color: outline),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(shapeRadius),
-          borderSide: BorderSide(color: textSecondary.withValues(alpha: 0.18)),
+          borderSide: BorderSide(color: outline),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(shapeRadius),
-          borderSide: BorderSide(color: primary, width: isWindows ? 1.6 : 2),
+          borderSide: BorderSide(color: primary, width: 2),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(shapeRadius),
+          borderSide: BorderSide(color: err),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(shapeRadius),
+          borderSide: BorderSide(color: err, width: 2),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 48),
+          elevation: 0,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(buttonRadius),
+          ),
+          textStyle: GoogleFonts.inter(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
@@ -282,101 +341,174 @@ class AppTheme {
           backgroundColor: primary,
           disabledBackgroundColor: primary.withValues(alpha: 0.45),
           disabledForegroundColor: colorScheme.onPrimary.withValues(alpha: 0.8),
+          minimumSize: const Size(0, 48),
           elevation: 0,
-          padding: EdgeInsets.symmetric(
-            horizontal: isWindows ? 22 : 18,
-            vertical: isWindows ? 18 : 14,
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(buttonRadius),
           ),
           textStyle: GoogleFonts.inter(
-            fontSize: isWindows ? 15 : 14,
-            fontWeight: FontWeight.w700,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: textPrimary,
-          side: BorderSide(color: textSecondary.withValues(alpha: 0.22)),
+          side: BorderSide(color: outline),
+          minimumSize: const Size(0, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(buttonRadius),
           ),
-          padding: EdgeInsets.symmetric(
-            horizontal: isWindows ? 20 : 16,
-            vertical: isWindows ? 18 : 14,
-          ),
           textStyle: GoogleFonts.inter(
-            fontSize: isWindows ? 15 : 14,
+            fontSize: 14,
             fontWeight: FontWeight.w600,
           ),
         ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          minimumSize: const Size(48, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(buttonRadius),
+          ),
+          textStyle: GoogleFonts.inter(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: surface,
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: primary.withValues(alpha: isDark ? 0.2 : 0.1),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return GoogleFonts.inter(
+            fontSize: 12,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            color: selected ? primary : textSecondary,
+          );
+        }),
       ),
       bottomNavigationBarTheme: BottomNavigationBarThemeData(
         backgroundColor: surface,
         selectedItemColor: primary,
         unselectedItemColor: textSecondary,
-        selectedLabelStyle: GoogleFonts.inter(fontWeight: FontWeight.w600),
-        unselectedLabelStyle: GoogleFonts.inter(fontWeight: FontWeight.w500),
+        selectedLabelStyle: GoogleFonts.inter(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+        unselectedLabelStyle: GoogleFonts.inter(
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+        ),
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: primary,
-        foregroundColor: isDark ? _darkBackground : _lightSurface,
+        foregroundColor: colorScheme.onPrimary,
+        elevation: 2,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
       iconButtonTheme: IconButtonThemeData(
         style: IconButton.styleFrom(
-          foregroundColor: textPrimary,
-          hoverColor: primary.withValues(alpha: isDark ? 0.18 : 0.08),
-          highlightColor: primary.withValues(alpha: isDark ? 0.24 : 0.12),
+          minimumSize: const Size(44, 44),
+          hoverColor: primary.withValues(alpha: isDark ? 0.14 : 0.06),
+          highlightColor: primary.withValues(alpha: isDark ? 0.2 : 0.1),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(isWindows ? 16 : 12),
+            borderRadius: BorderRadius.circular(10),
           ),
         ),
       ),
       chipTheme: ChipThemeData(
         backgroundColor: surface,
         selectedColor: primary.withValues(alpha: isDark ? 0.22 : 0.12),
-        secondarySelectedColor: secondary.withValues(
-          alpha: isDark ? 0.22 : 0.12,
-        ),
+        secondarySelectedColor: primary.withValues(alpha: isDark ? 0.22 : 0.12),
+        checkmarkColor: primary,
         disabledColor: textSecondary.withValues(alpha: 0.12),
-        side: BorderSide(color: textSecondary.withValues(alpha: 0.18)),
-        labelStyle: GoogleFonts.inter(color: textPrimary),
-        secondaryLabelStyle: GoogleFonts.inter(color: textPrimary),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        side: BorderSide(color: outline),
+        labelStyle: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: textPrimary,
+        ),
+        secondaryLabelStyle: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: textPrimary,
+        ),
+        labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         brightness: brightness,
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: background,
-        modalBackgroundColor: background,
+        backgroundColor: surface,
+        modalBackgroundColor: surface,
+        surfaceTintColor: Colors.transparent,
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
         color: surface,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(isWindows ? 18 : 14),
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: outline),
         ),
-        textStyle: GoogleFonts.inter(color: textPrimary),
+        textStyle: GoogleFonts.inter(color: textPrimary, fontSize: 14),
       ),
       scrollbarTheme: ScrollbarThemeData(
         thumbColor: WidgetStatePropertyAll(
-          primary.withValues(alpha: isDark ? 0.44 : 0.32),
+          textSecondary.withValues(alpha: 0.35),
         ),
         radius: const Radius.circular(999),
         thickness: WidgetStatePropertyAll(isWindows ? 8 : 6),
       ),
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: isDark ? const Color(0xFF232836) : _lightPrimary,
-        contentTextStyle: GoogleFonts.inter(color: _lightSurface),
+        backgroundColor: isDark ? const Color(0xFF1F2D42) : _lightPrimary,
+        contentTextStyle: GoogleFonts.inter(color: _lightSurface, fontSize: 14),
         behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     );
   }
+}
+
+/// Disposes modal/dialog [ChangeNotifier] controllers only when Flutter
+/// unmounts the route subtree after exit/predictive-back animations finish.
+class ModalDisposeScope extends StatefulWidget {
+  final List<ChangeNotifier> disposables;
+  final Widget child;
+
+  const ModalDisposeScope({
+    super.key,
+    required this.disposables,
+    required this.child,
+  });
+
+  @override
+  State<ModalDisposeScope> createState() => _ModalDisposeScopeState();
+}
+
+class _ModalDisposeScopeState extends State<ModalDisposeScope> {
+  @override
+  void dispose() {
+    for (final disposable in widget.disposables) {
+      disposable.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

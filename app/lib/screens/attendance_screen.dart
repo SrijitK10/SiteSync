@@ -1,238 +1,172 @@
-// ignore_for_file: deprecated_member_use
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:excel/excel.dart' as xls;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:excel/excel.dart' hide Border;
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../l10n/app_localizations.dart';
+import '../services/api_client.dart';
 import '../services/file_export.dart';
 import '../services/platform_utils.dart';
-import '../theme/app_theme.dart';
-import '../widgets/app_button.dart';
-import '../widgets/app_text_field.dart';
-import '../widgets/desktop_section_shell.dart';
-import '../services/api_client.dart';
 import '../state/auth_provider.dart';
+import '../theme/app_theme.dart';
+import '../widgets/app_text_field.dart';
+import '../widgets/stepper_counter_tile.dart';
 
+/// 1-step daily crew attendance logger with auto-saved local drafts, +/- trade
+/// steppers, Excel export, and across-sites crew summary.
 class AttendanceScreen extends ConsumerStatefulWidget {
   final String projectId;
+
   const AttendanceScreen({super.key, required this.projectId});
 
   @override
   ConsumerState<AttendanceScreen> createState() => _AttendanceScreenState();
 }
 
-class _AttendanceScreenState extends ConsumerState<AttendanceScreen>
-    with WidgetsBindingObserver {
-  static final DateFormat _dateFormatter = DateFormat('yyyy-MM-dd');
-  static final DateFormat _timeFormatter = DateFormat('hh:mm a');
+class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
+  final DateFormat _dateFormatter = DateFormat('yyyy-MM-dd');
+  final DateFormat _timeFormatter = DateFormat('HH:mm');
 
-  final _labourersController = TextEditingController();
-  final _mistrisController = TextEditingController();
-  final _maatiKataController = TextEditingController();
-  final _santrasController = TextEditingController();
-  final _workDescriptionController = TextEditingController();
-  String? _selectedContractor;
-
-  List<dynamic> _contractors = [];
-  bool _isLoadingContractors = true;
-
-  final List<Map<String, dynamic>> _records = [];
-
+  List<Map<String, dynamic>> _contractors = [];
+  final Map<String, _ContractorDraft> _drafts = {};
+  final Set<String> _expandedContractors = {};
+  String _siteAddress = '';
+  bool _isLoading = true;
+  bool _isSaving = false;
   bool _isExporting = false;
-  bool _isSyncing = false;
+  String? _loadError;
 
-  String _siteAddress = 'Loading Location...';
-  String _projectName = 'Loading Project...';
-  bool _isLoadingProject = true;
-
-  String get _temporaryRosterStorageKey =>
-      'attendance_temp_roster_${widget.projectId}';
+  String get _draftStorageKey => 'attendance_draft_${widget.projectId}';
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _restoreTemporaryRoster();
-    _loadProjectDetails();
-    _fetchContractors();
+    _loadInitial();
   }
 
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _labourersController.dispose();
-    _mistrisController.dispose();
-    _maatiKataController.dispose();
-    _santrasController.dispose();
-    _workDescriptionController.dispose();
-    super.dispose();
-  }
+  Future<void> _loadInitial() async {
+    setState(() {
+      _isLoading = _contractors.isEmpty;
+      _loadError = null;
+    });
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached ||
-        state == AppLifecycleState.hidden) {
-      _persistTemporaryRoster();
-    }
-  }
-
-  Future<void> _restoreTemporaryRoster() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_temporaryRosterStorageKey);
-      if (raw == null || raw.isEmpty) return;
+      final results = await Future.wait([
+        apiClient.get('/contractors'),
+        apiClient.get('/projects/${widget.projectId}'),
+      ]);
 
-      final decoded = jsonDecode(raw);
-      if (decoded is! List) return;
+      final rawContractors = results[0].data is List
+          ? (results[0].data as List)
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList()
+          : <Map<String, dynamic>>[];
 
-      final restoredRecords = decoded
-          .whereType<Map>()
-          .map((record) => Map<String, dynamic>.from(record))
-          .toList();
+      final projectData = results[1].data is Map
+          ? results[1].data as Map
+          : const {};
+      final location = (projectData['location'] ?? '').toString();
 
-      if (!mounted) return;
-      setState(() {
-        _records
-          ..clear()
-          ..addAll(restoredRecords);
-      });
-    } catch (e) {
-      debugPrint('Failed to restore temporary roster: $e');
-    }
-  }
+      await _restoreDrafts();
 
-  Future<void> _persistTemporaryRoster() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (_records.isEmpty) {
-        await prefs.remove(_temporaryRosterStorageKey);
-        return;
+      for (final c in rawContractors) {
+        final name = (c['name'] ?? '').toString().trim();
+        if (name.isNotEmpty) {
+          _drafts.putIfAbsent(
+            name,
+            () => _ContractorDraft(contractorName: name),
+          );
+        }
       }
 
-      await prefs.setString(
-        _temporaryRosterStorageKey,
-        jsonEncode(_records),
-      );
-    } catch (e) {
-      debugPrint('Failed to persist temporary roster: $e');
-    }
-  }
+      if (_expandedContractors.isEmpty && rawContractors.isNotEmpty) {
+        final first = (rawContractors.first['name'] ?? '').toString().trim();
+        if (first.isNotEmpty) _expandedContractors.add(first);
+      }
 
-  Future<void> _fetchContractors() async {
-    try {
-      final res = await apiClient.get('/contractors');
       if (mounted) {
         setState(() {
-          _contractors = res.data;
-          _isLoadingContractors = false;
+          _contractors = rawContractors;
+          _siteAddress = location;
+          _isLoading = false;
         });
       }
     } catch (e) {
-      debugPrint('Failed to load contractors: $e');
-      if (mounted) setState(() => _isLoadingContractors = false);
-    }
-  }
-
-  Future<void> _loadProjectDetails() async {
-    try {
-      // Isolating API call natively securely locked exclusively to the passed Context ID
-      final res = await apiClient.get('/projects/${widget.projectId}');
-      if (res.data != null) {
+      if (mounted) {
         setState(() {
-          _projectName = res.data['name'] ?? 'Attached Project';
-          _siteAddress = res.data['location'] ?? 'Location Unknown';
+          _isLoading = false;
+          _loadError = extractErrorMessage(e);
         });
       }
-    } catch (e) {
-      debugPrint('Failed to load project details: $e');
-    } finally {
-      if (mounted) setState(() => _isLoadingProject = false);
     }
   }
 
-  void _addRecordLocal() {
-    if (_selectedContractor == null) return;
-
-    final labourers = int.tryParse(_labourersController.text.trim()) ?? 0;
-    final mistris = int.tryParse(_mistrisController.text.trim()) ?? 0;
-    final maatiKata = int.tryParse(_maatiKataController.text.trim()) ?? 0;
-    final santras = int.tryParse(_santrasController.text.trim()) ?? 0;
-
-    final workDesc = _workDescriptionController.text.trim();
-
-    setState(() {
-      _records.insert(0, {
-        'contractor_name': _selectedContractor,
-        'labourers_count': labourers,
-        'mistris_count': mistris,
-        'maati_kata_count': maatiKata,
-        'santras_count': santras,
-        'work_description': workDesc.isNotEmpty ? workDesc : null,
-        'date': DateTime.now().toIso8601String(),
-        'project': _projectName,
-      });
-      _selectedContractor = null;
-      _labourersController.clear();
-      _mistrisController.clear();
-      _maatiKataController.clear();
-      _santrasController.clear();
-      _workDescriptionController.clear();
-    });
-
-    _persistTemporaryRoster();
-  }
-
-  void _editRecordLocal(int index) {
-    final record = _records[index];
-    setState(() {
-      _selectedContractor = record['contractor_name'];
-      _labourersController.text = record['labourers_count'].toString();
-      _mistrisController.text = record['mistris_count'].toString();
-      _maatiKataController.text =
-          (record['maati_kata_count'] ?? 0).toString();
-      _santrasController.text = (record['santras_count'] ?? 0).toString();
-      _workDescriptionController.text = record['work_description'] ?? '';
-      _records.removeAt(index);
-    });
-
-    _persistTemporaryRoster();
-  }
-
-  void _removeRecordLocal(int index) {
-    setState(() {
-      _records.removeAt(index);
-    });
-
-    _persistTemporaryRoster();
-  }
-
-  Future<void> _submitAttendanceToCloud() async {
-    if (_records.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please add at least one worker first.')),
-      );
-      return;
-    }
-
-    setState(() => _isSyncing = true);
+  Future<void> _restoreDrafts() async {
     try {
-      final formattedRecords = _records
-          .map(
-            (r) => {
-              'contractor_name': r['contractor_name'],
-              'labourers_count': r['labourers_count'],
-              'mistris_count': r['mistris_count'],
-              'maati_kata_count': r['maati_kata_count'],
-              'santras_count': r['santras_count'],
-              'work_description': r['work_description'],
-            },
-          )
-          .toList();
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_draftStorageKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
+        final name = (map['contractor_name'] ?? '').toString().trim();
+        if (name.isEmpty) continue;
+        final draft = _ContractorDraft(
+          contractorName: name,
+          labourers: (map['labourers_count'] as num?)?.toInt() ?? 0,
+          mistris: (map['mistris_count'] as num?)?.toInt() ?? 0,
+          maatiKata: (map['maati_kata_count'] as num?)?.toInt() ?? 0,
+          santras: (map['santras_count'] as num?)?.toInt() ?? 0,
+          workDescription: (map['work_description'] ?? '').toString(),
+        );
+        _drafts[name] = draft;
+        if (draft.total > 0) {
+          _expandedContractors.add(name);
+        }
+      }
+    } catch (e) {
+      debugPrint('Failed to restore attendance drafts: $e');
+    }
+  }
 
+  Future<void> _persistDrafts() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final active = _drafts.values
+          .where((d) => d.hasContent)
+          .map((d) => d.toJson())
+          .toList();
+      if (active.isEmpty) {
+        await prefs.remove(_draftStorageKey);
+      } else {
+        await prefs.setString(_draftStorageKey, jsonEncode(active));
+      }
+    } catch (e) {
+      debugPrint('Failed to persist attendance drafts: $e');
+    }
+  }
+
+  int get _grandTotalWorkers =>
+      _drafts.values.fold<int>(0, (sum, d) => sum + d.total);
+
+  bool get _hasAnyEntries => _drafts.values.any((d) => d.hasContent);
+
+  Future<void> _saveTodayAttendance() async {
+    final l = AppLocalizations.of(context)!;
+    final formattedRecords = _drafts.values
+        .where((d) => d.hasContent)
+        .map((d) => d.toJson())
+        .toList();
+
+    if (formattedRecords.isEmpty || _isSaving) return;
+
+    setState(() => _isSaving = true);
+    try {
       await apiClient.post(
         '/attendance/bulk',
         data: {
@@ -242,97 +176,257 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen>
         },
       );
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('✅ Roster securely synced to Database!'),
-            backgroundColor: AppTheme.success,
-          ),
-        );
-        setState(() {
-          _records.clear();
-          _selectedContractor = null;
-          _labourersController.clear();
-          _mistrisController.clear();
-          _maatiKataController.clear();
-          _santrasController.clear();
-          _workDescriptionController.clear();
-        });
-        await _persistTemporaryRoster();
+      if (!mounted) return;
+      for (final d in _drafts.values) {
+        d.reset();
       }
+      await _persistDrafts();
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l.attendanceSavedSuccess),
+          backgroundColor: AppTheme.success,
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isSaving = false);
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
+      }
+    }
+  }
+
+  Future<void> _showAddContractorDialog() async {
+    final l = AppLocalizations.of(context)!;
+    final nameController = TextEditingController();
+    bool submitting = false;
+    String? errorText;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => ModalDisposeScope(
+        disposables: [nameController],
+        child: StatefulBuilder(
+          builder: (dCtx, setDialogState) => AlertDialog(
+            title: Text(l.addContractorBtn),
+            content: AppTextField(
+              label: l.contractorNameLabel,
+              hint: l.contractorNameHint,
+              controller: nameController,
+              errorText: errorText,
+            ),
+            actions: [
+              TextButton(
+                onPressed: submitting ? null : () => Navigator.pop(ctx),
+                child: Text(l.cancel),
+              ),
+              FilledButton(
+                onPressed: submitting
+                    ? null
+                    : () async {
+                        final name = nameController.text.trim();
+                        if (name.isEmpty) {
+                          setDialogState(
+                            () => errorText = l.contractorNameLabel,
+                          );
+                          return;
+                        }
+                        setDialogState(() {
+                          submitting = true;
+                          errorText = null;
+                        });
+                        try {
+                          await apiClient.post(
+                            '/contractors',
+                            data: {'name': name},
+                          );
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          _expandedContractors.add(name);
+                          await _loadInitial();
+                        } catch (e) {
+                          setDialogState(() {
+                            submitting = false;
+                            errorText = extractErrorMessage(e);
+                          });
+                        }
+                      },
+                child: Text(l.saveBtn),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteContractor(Map<String, dynamic> c) async {
+    final l = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
+    final id = (c['id'] ?? c['_id'] ?? '').toString();
+    final name = (c['name'] ?? '').toString();
+    if (id.isEmpty) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l.delete),
+        content: Text(l.deleteContractorConfirm(name)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(l.cancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: cs.error),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l.delete),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await apiClient.delete('/contractors/$id');
+      _drafts.remove(name);
+      await _persistDrafts();
+      await _loadInitial();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Failed to sync: $e')));
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isSyncing = false);
+        ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
       }
     }
+  }
+
+  Future<void> _showExportSheet() async {
+    final l = AppLocalizations.of(context)!;
+    await AppTheme.showAdaptiveSheet<void>(
+      context: context,
+      maxWidth: 440,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Text(
+                  l.exportExcelBtn,
+                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              ListTile(
+                minTileHeight: 52,
+                leading: const Icon(Icons.today_rounded),
+                title: Text(l.exportDaily),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _fetchAndExportExcel('daily');
+                },
+              ),
+              ListTile(
+                minTileHeight: 52,
+                leading: const Icon(Icons.date_range_rounded),
+                title: Text(l.exportWeekly),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _fetchAndExportExcel('weekly');
+                },
+              ),
+              ListTile(
+                minTileHeight: 52,
+                leading: const Icon(Icons.calendar_month_rounded),
+                title: Text(l.exportMonthly),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _fetchAndExportExcel('monthly');
+                },
+              ),
+              ListTile(
+                minTileHeight: 52,
+                leading: const Icon(Icons.tune_rounded),
+                title: Text(l.exportCustom),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final picked = await showDateRangePicker(
+                    context: context,
+                    firstDate: DateTime(2022),
+                    lastDate: DateTime.now(),
+                  );
+                  if (picked != null && mounted) {
+                    _fetchAndExportExcel(
+                      'custom',
+                      startDate: _dateFormatter.format(picked.start),
+                      endDate: _dateFormatter.format(picked.end),
+                    );
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  DateTime? _parseAttendanceDateTime(dynamic record) {
+    final createdAt = record['created_at']?.toString();
+    if (createdAt != null && createdAt.isNotEmpty) {
+      return DateTime.tryParse(createdAt)?.toLocal();
+    }
+    final dateOnly = record['date']?.toString();
+    if (dateOnly != null && dateOnly.isNotEmpty) {
+      return DateTime.tryParse(dateOnly);
+    }
+    return null;
   }
 
   Future<void> _fetchAndExportExcel(
     String range, {
     String? startDate,
     String? endDate,
-    String? contractorName,
   }) async {
+    final l = AppLocalizations.of(context)!;
+    if (_isExporting) return;
     setState(() => _isExporting = true);
 
     try {
-      String url = '/attendance?projectId=${widget.projectId}&range=$range';
+      var url = '/attendance?projectId=${widget.projectId}&range=$range';
       if (range == 'custom' && startDate != null && endDate != null) {
         url += '&startDate=$startDate&endDate=$endDate';
       }
-      if (contractorName != null) {
-        url += '&contractorName=${Uri.encodeComponent(contractorName)}';
-      }
       final res = await apiClient.get(url);
-      final List<dynamic> remoteRecords = List<dynamic>.from(res.data);
-      remoteRecords.sort((a, b) {
-        final contractorA = (a['contractor_name'] ?? 'Unknown')
-            .toString()
-            .trim()
-            .toLowerCase();
-        final contractorB = (b['contractor_name'] ?? 'Unknown')
-            .toString()
-            .trim()
-            .toLowerCase();
+      final List<dynamic> remoteRecords = res.data is List
+          ? List<dynamic>.from(res.data as List)
+          : [];
 
-        final contractorCompare = contractorA.compareTo(contractorB);
-        if (contractorCompare != 0) {
-          return contractorCompare;
-        }
+      final workbook = xls.Excel.createExcel();
+      final sheet = workbook['Attendance'];
+      workbook.setDefaultSheet('Attendance');
 
-        final dateA = _parseAttendanceDateTime(a);
-        final dateB = _parseAttendanceDateTime(b);
-
-        if (dateA == null && dateB == null) return 0;
-        if (dateA == null) return 1;
-        if (dateB == null) return -1;
-        return dateA.compareTo(dateB);
-      });
-
-      var excel = Excel.createExcel();
-      Sheet sheetObject = excel['Attendance'];
-      excel.setDefaultSheet('Attendance');
-
-      sheetObject.appendRow([
-        TextCellValue('Contractor'),
-        TextCellValue('Labourers'),
-        TextCellValue('Mistris'),
-        TextCellValue('Maati Kata'),
-        TextCellValue('Santras'),
-        TextCellValue('Work Done'),
-        TextCellValue('Mapped Project Location'),
-        TextCellValue('Date'),
-        TextCellValue('Time'),
-        TextCellValue('Logged By'),
+      sheet.appendRow([
+        xls.TextCellValue('Contractor'),
+        xls.TextCellValue('Helpers'),
+        xls.TextCellValue('Masons'),
+        xls.TextCellValue('Earthwork'),
+        xls.TextCellValue('Centering'),
+        xls.TextCellValue('Work Done'),
+        xls.TextCellValue('Site Location'),
+        xls.TextCellValue('Date'),
+        xls.TextCellValue('Time'),
+        xls.TextCellValue('Logged By'),
       ]);
 
-      for (var r in remoteRecords) {
+      for (final r in remoteRecords) {
         final loggedAt = _parseAttendanceDateTime(r);
         final dateText = loggedAt != null
             ? _dateFormatter.format(loggedAt)
@@ -341,985 +435,774 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen>
             ? _timeFormatter.format(loggedAt)
             : '';
 
-        sheetObject.appendRow([
-          TextCellValue(r['contractor_name'] ?? 'Unknown'),
-          TextCellValue(r['labourers_count']?.toString() ?? '0'),
-          TextCellValue(r['mistris_count']?.toString() ?? '0'),
-          TextCellValue(r['maati_kata_count']?.toString() ?? '0'),
-          TextCellValue(r['santras_count']?.toString() ?? '0'),
-          TextCellValue(r['work_description'] ?? ''),
-          TextCellValue(r['site_address'] ?? 'No Address'),
-          TextCellValue(dateText),
-          TextCellValue(timeText),
-          TextCellValue(r['recorder']?['name'] ?? 'Unknown Admin'),
+        sheet.appendRow([
+          xls.TextCellValue((r['contractor_name'] ?? '').toString()),
+          xls.TextCellValue((r['labourers_count'] ?? 0).toString()),
+          xls.TextCellValue((r['mistris_count'] ?? 0).toString()),
+          xls.TextCellValue((r['maati_kata_count'] ?? 0).toString()),
+          xls.TextCellValue((r['santras_count'] ?? 0).toString()),
+          xls.TextCellValue((r['work_description'] ?? '').toString()),
+          xls.TextCellValue((r['site_address'] ?? '').toString()),
+          xls.TextCellValue(dateText),
+          xls.TextCellValue(timeText),
+          xls.TextCellValue((r['recorder']?['name'] ?? '').toString()),
         ]);
       }
 
-      final List<int>? fileBytes = excel.save();
-
+      final fileBytes = workbook.save();
       if (fileBytes != null) {
-        final prefix = contractorName != null ? contractorName.replaceAll(' ', '_') : 'All_Contractors';
-        final fileName =
-            'Rupayan_${prefix}_${range}_Report_${DateTime.now().millisecondsSinceEpoch}.xlsx';
+        final stamp = _dateFormatter.format(DateTime.now());
+        final fileName = 'SiteSync_Attendance_${range}_$stamp.xlsx';
         await exportFile(
           bytes: Uint8List.fromList(fileBytes),
           fileName: fileName,
-          shareText: 'Rupayan $range Attendance Cloud Export',
+          shareText: fileName,
         );
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Export extraction failed: $e')));
+        ).showSnackBar(SnackBar(content: Text(l.exportFailed)));
       }
-      debugPrint('Export error: $e');
     } finally {
-      if (mounted) {
-        setState(() => _isExporting = false);
-      }
+      if (mounted) setState(() => _isExporting = false);
     }
   }
 
-  DateTime? _parseAttendanceDateTime(dynamic record) {
-    final createdAt = record['created_at']?.toString();
-    if (createdAt != null && createdAt.isNotEmpty) {
-      return DateTime.tryParse(createdAt)?.toLocal();
-    }
-
-    final dateOnly = record['date']?.toString();
-    if (dateOnly != null && dateOnly.isNotEmpty) {
-      return DateTime.tryParse(dateOnly);
-    }
-
-    return null;
-  }
-
-  Future<void> _showCustomDateRangePicker({String? contractorName}) async {
-    final picked = await showDateRangePicker(
+  void _showCrewSummarySheet() {
+    AppTheme.showAdaptiveSheet<void>(
       context: context,
-      firstDate: DateTime(2020),
-      lastDate: DateTime.now().add(const Duration(days: 365)),
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: Theme.of(
-              context,
-            ).colorScheme.copyWith(primary: AppTheme.primary),
-          ),
-          child: child!,
-        );
-      },
-    );
-
-    if (picked != null) {
-      final start = picked.start.toIso8601String().split('T')[0];
-      final end = picked.end.toIso8601String().split('T')[0];
-      _fetchAndExportExcel('custom', startDate: start, endDate: end, contractorName: contractorName);
-    }
-  }
-
-  Future<void> _addContractorConfig(String name) async {
-    try {
-      await apiClient.post('/contractors', data: {'name': name});
-      _fetchContractors();
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Contractor Added')));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Failed to add contractor: $e')));
-      }
-    }
-  }
-
-  Future<void> _deleteContractorConfig(String id) async {
-    try {
-      await apiClient.delete('/contractors/$id');
-      _fetchContractors();
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Contractor Removed')));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to remove contractor: $e')),
-        );
-      }
-    }
-  }
-
-  void _showManageContractorsDialog(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppTheme.background,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (ctx) {
-        final localController = TextEditingController();
-        return Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(ctx).viewInsets.bottom,
-            left: 16,
-            right: 16,
-            top: 16,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Manage Contractors', style: AppTheme.heading),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: AppTextField(
-                      label: 'NEW CONTRACTOR NAME',
-                      hint: 'Type here...',
-                      controller: localController,
-                    ),
-                  ),
-                  IconButton(
-                    icon: Icon(
-                      Icons.add_circle,
-                      color: AppTheme.primary,
-                      size: 36,
-                    ),
-                    onPressed: () {
-                      if (localController.text.trim().isNotEmpty) {
-                        _addContractorConfig(localController.text.trim());
-                        localController.clear();
-                        Navigator.pop(ctx);
-                        _fetchContractors();
-                      }
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              const Divider(),
-              Expanded(
-                child: _contractors.isEmpty
-                    ? const Center(child: Text('No contractors found.'))
-                    : ListView.builder(
-                        itemCount: _contractors.length,
-                        itemBuilder: (c, i) {
-                          final contractor = _contractors[i];
-                          return ListTile(
-                            title: Text(contractor['name']),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.delete, color: Colors.red),
-                              onPressed: () {
-                                _deleteContractorConfig(contractor['id']);
-                                Navigator.pop(ctx);
-                              },
-                            ),
-                          );
-                        },
-                      ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  void _showExportOptions(BuildContext context) {
-    String? exportContractor;
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppTheme.background,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (context) {
-        return StatefulBuilder(builder: (context, setModalState) {
-          return SafeArea(
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Padding(
-                    padding: EdgeInsets.all(16.0),
-                    child: Text(
-                      'Download Central Database Reports',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                    child: DropdownButtonFormField<String>(
-                      value: exportContractor,
-                      decoration: InputDecoration(
-                        labelText: 'FILTER BY CONTRACTOR',
-                        labelStyle: TextStyle(color: AppTheme.textSecondary),
-                        enabledBorder: UnderlineInputBorder(
-                          borderSide: BorderSide(color: AppTheme.textSecondary),
-                        ),
-                        focusedBorder: UnderlineInputBorder(
-                          borderSide: BorderSide(color: AppTheme.primary),
-                        ),
-                      ),
-                      dropdownColor: AppTheme.surface,
-                      style: TextStyle(color: AppTheme.textPrimary),
-                      items: [
-                        const DropdownMenuItem<String>(
-                          value: null,
-                          child: Text('All Contractors'),
-                        ),
-                        ..._contractors.map((contractor) {
-                          return DropdownMenuItem<String>(
-                            value: contractor['name'],
-                            child: Text(contractor['name']),
-                          );
-                        }),
-                      ],
-                      onChanged: (value) {
-                        setModalState(() {
-                          exportContractor = value;
-                        });
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  ListTile(
-                    leading: Icon(Icons.sync, color: AppTheme.accent),
-                    title: const Text('Export All Data (Live)'),
-                    onTap: () {
-                      Navigator.pop(context);
-                      _fetchAndExportExcel('all', contractorName: exportContractor);
-                    },
-                  ),
-                  ListTile(
-                    leading: Icon(Icons.today, color: AppTheme.accent),
-                    title: const Text('Export Daily Roster'),
-                    onTap: () {
-                      Navigator.pop(context);
-                      _fetchAndExportExcel('daily', contractorName: exportContractor);
-                    },
-                  ),
-                  ListTile(
-                    leading: Icon(Icons.date_range, color: AppTheme.accent),
-                    title: const Text('Export Weekly Roster'),
-                    onTap: () {
-                      Navigator.pop(context);
-                      _fetchAndExportExcel('weekly', contractorName: exportContractor);
-                    },
-                  ),
-                  ListTile(
-                    leading: Icon(Icons.calendar_month, color: AppTheme.accent),
-                    title: const Text('Export Monthly Complete Tracker'),
-                    onTap: () {
-                      Navigator.pop(context);
-                      _fetchAndExportExcel('monthly', contractorName: exportContractor);
-                    },
-                  ),
-                  ListTile(
-                    leading: Icon(Icons.tune, color: AppTheme.primary),
-                    title: const Text('Export Custom Date Range'),
-                    onTap: () {
-                      Navigator.pop(context);
-                      _showCustomDateRangePicker(contractorName: exportContractor);
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                ],
-              ),
-            ),
-          );
-        });
-      },
-    );
-  }
-
-  Widget _buildAttendanceForm({required bool desktop}) {
-    final formContent = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Attendance entry',
-          style: AppTheme.heading.copyWith(fontSize: desktop ? 22 : 18),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          desktop
-              ? _siteAddress
-              : 'Stage contractor headcounts and work descriptions before syncing the roster to the database.',
-          style: AppTheme.body.copyWith(
-            color: AppTheme.textSecondary,
-            height: 1.45,
-          ),
-        ),
-        const SizedBox(height: 20),
-        _isLoadingContractors
-            ? const LinearProgressIndicator()
-            : DropdownButtonFormField<String>(
-                value: _selectedContractor,
-                decoration: InputDecoration(
-                  labelText: 'CONTRACTOR',
-                  labelStyle: TextStyle(color: AppTheme.textSecondary),
-                  enabledBorder: UnderlineInputBorder(
-                    borderSide: BorderSide(color: AppTheme.textSecondary),
-                  ),
-                  focusedBorder: UnderlineInputBorder(
-                    borderSide: BorderSide(color: AppTheme.primary),
-                  ),
-                ),
-                dropdownColor: AppTheme.surface,
-                style: TextStyle(color: AppTheme.textPrimary),
-                items: _contractors.map((contractor) {
-                  return DropdownMenuItem<String>(
-                    value: contractor['name'],
-                    child: Text(contractor['name']),
-                  );
-                }).toList(),
-                onChanged: (value) {
-                  setState(() {
-                    _selectedContractor = value;
-                  });
-                },
-              ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(
-              child: AppTextField(
-                label: 'LABOURERS',
-                hint: '0',
-                controller: _labourersController,
-                keyboardType: TextInputType.number,
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: AppTextField(
-                label: 'MISTRIS',
-                hint: '0',
-                controller: _mistrisController,
-                keyboardType: TextInputType.number,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(
-              child: AppTextField(
-                label: 'MAATI KATA',
-                hint: '0',
-                controller: _maatiKataController,
-                keyboardType: TextInputType.number,
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: AppTextField(
-                label: 'SANTRAS',
-                hint: '0',
-                controller: _santrasController,
-                keyboardType: TextInputType.number,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        AppTextField(
-          label: 'WORK DONE',
-          hint: 'Describe what the contractor did today...',
-          controller: _workDescriptionController,
-          maxLines: desktop ? 3 : 2,
-        ),
-        const SizedBox(height: 16),
-        AppButton(
-          text: 'Add to Temporary Roster',
-          onPressed: _addRecordLocal,
-        ),
-      ],
-    );
-
-    return desktop ? SingleChildScrollView(child: formContent) : formContent;
-  }
-
-  Widget _buildRosterPanel({required bool desktop}) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'Today\'s Roster',
-              style: AppTheme.heading.copyWith(fontSize: desktop ? 22 : 18),
-            ),
-            if (_records.isNotEmpty)
-              Text(
-                '${_records.length} Pending Sync',
-                style: const TextStyle(
-                  color: Colors.orange,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        if (desktop)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Text(
-              'Review staged entries before sending the full roster to the backend.',
-              style: AppTheme.body.copyWith(
-                color: AppTheme.textSecondary,
-                height: 1.45,
-              ),
-            ),
-          ),
-        if (desktop)
-          Expanded(
-            child: _records.isEmpty
-                ? Center(
-                    child: Text(
-                      'No attendance recorded yet today.',
-                      style: AppTheme.body.copyWith(
-                        color: AppTheme.textSecondary,
-                      ),
-                    ),
-                  )
-                : ListView.builder(
-                    itemCount: _records.length,
-                    itemBuilder: (context, index) {
-                      final record = _records[index];
-                      return Card(
-                        color: AppTheme.surface,
-                        margin: const EdgeInsets.only(bottom: 8),
-                        child: ListTile(
-                          leading: Icon(
-                            Icons.engineering,
-                            color: AppTheme.accent,
-                          ),
-                          title: Text(
-                            record['contractor_name']!,
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Labourers: ${record['labourers_count'] ?? 0} • Mistris: ${record['mistris_count'] ?? 0} • Maati Kata: ${record['maati_kata_count'] ?? 0} • Santras: ${record['santras_count'] ?? 0}',
-                              ),
-                              if (record['work_description'] != null &&
-                                  record['work_description'].toString().isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 4),
-                                  child: Text(
-                                    record['work_description'],
-                                    style: TextStyle(
-                                      color: AppTheme.textSecondary,
-                                      fontSize: 12,
-                                      fontStyle: FontStyle.italic,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                icon: Icon(Icons.edit, color: AppTheme.primary),
-                                onPressed: () => _editRecordLocal(index),
-                              ),
-                              IconButton(
-                                icon: const Icon(
-                                  Icons.delete,
-                                  color: Colors.redAccent,
-                                ),
-                                onPressed: () => _removeRecordLocal(index),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          )
-        else
-          _records.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 32),
-                  child: Center(
-                    child: Text(
-                      'No attendance recorded yet today.',
-                      style: AppTheme.body.copyWith(
-                        color: AppTheme.textSecondary,
-                      ),
-                    ),
-                  ),
-                )
-              : ListView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: _records.length,
-                  itemBuilder: (context, index) {
-                    final record = _records[index];
-                    return Card(
-                      color: AppTheme.surface,
-                      margin: const EdgeInsets.only(bottom: 8),
-                      child: ListTile(
-                        leading: Icon(
-                          Icons.engineering,
-                          color: AppTheme.accent,
-                        ),
-                        title: Text(
-                          record['contractor_name']!,
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Labourers: ${record['labourers_count'] ?? 0} • Mistris: ${record['mistris_count'] ?? 0} • Maati Kata: ${record['maati_kata_count'] ?? 0} • Santras: ${record['santras_count'] ?? 0}',
-                            ),
-                            if (record['work_description'] != null &&
-                                record['work_description'].toString().isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: Text(
-                                  record['work_description'],
-                                  style: TextStyle(
-                                    color: AppTheme.textSecondary,
-                                    fontSize: 12,
-                                    fontStyle: FontStyle.italic,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              icon: Icon(Icons.edit, color: AppTheme.primary),
-                              onPressed: () => _editRecordLocal(index),
-                            ),
-                            IconButton(
-                              icon: const Icon(
-                                Icons.delete,
-                                color: Colors.redAccent,
-                              ),
-                              onPressed: () => _removeRecordLocal(index),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-        const SizedBox(height: 16),
-        _isSyncing
-            ? const Center(child: CircularProgressIndicator())
-            : AppButton(
-                text: 'Submit ALL to Database',
-                onPressed: _submitAttendanceToCloud,
-              ),
-      ],
-    );
-  }
-
-  void _showCrossSiteContractorRollup(BuildContext context) {
-    String selectedRange = 'today';
-    bool isLoading = true;
-    List<Map<String, dynamic>> rollupData = [];
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: isWindowsDesktop ? Colors.transparent : AppTheme.background,
-      builder: (sheetCtx) {
-        final content = StatefulBuilder(
-          builder: (context, setSheetState) {
-            void fetchRollup() async {
-              setSheetState(() => isLoading = true);
-              try {
-                final res = await apiClient.get('/attendance/contractors-rollup?range=$selectedRange');
-                if (res.data is List) {
-                  setSheetState(() {
-                    rollupData = (res.data as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-                    isLoading = false;
-                  });
-                }
-              } catch (e) {
-                debugPrint('Error fetching contractor rollup: $e');
-                setSheetState(() => isLoading = false);
-              }
-            }
-
-            if (isLoading && rollupData.isEmpty) {
-              fetchRollup();
-            }
-
-            final isDark = Theme.of(context).brightness == Brightness.dark;
-
-            return Padding(
-              padding: EdgeInsets.only(
-                left: 20,
-                right: 20,
-                top: 20,
-                bottom: MediaQuery.of(context).viewInsets.bottom + 20,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Row(
-                          children: [
-                            Icon(Icons.analytics_outlined, color: Colors.teal),
-                            SizedBox(width: 8),
-                            Text(
-                              'Cross-Site Contractor Rollup',
-                              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                            ),
-                          ],
-                        ),
-                        IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Aggregated worker-days across all active projects without double-counting',
-                      style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                    ),
-                    const SizedBox(height: 14),
-
-                    // Range chips
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          _buildRollupRangeChip('today', 'Today', selectedRange, (val) {
-                            setSheetState(() {
-                              selectedRange = val;
-                              isLoading = true;
-                            });
-                            fetchRollup();
-                          }),
-                          const SizedBox(width: 6),
-                          _buildRollupRangeChip('weekly', 'This Week', selectedRange, (val) {
-                            setSheetState(() {
-                              selectedRange = val;
-                              isLoading = true;
-                            });
-                            fetchRollup();
-                          }),
-                          const SizedBox(width: 6),
-                          _buildRollupRangeChip('monthly', 'This Month', selectedRange, (val) {
-                            setSheetState(() {
-                              selectedRange = val;
-                              isLoading = true;
-                            });
-                            fetchRollup();
-                          }),
-                          const SizedBox(width: 6),
-                          _buildRollupRangeChip('all', 'All Time', selectedRange, (val) {
-                            setSheetState(() {
-                              selectedRange = val;
-                              isLoading = true;
-                            });
-                            fetchRollup();
-                          }),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-
-                    if (isLoading)
-                      const Center(child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()))
-                    else if (rollupData.isEmpty)
-                      Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(32),
-                          child: Text(
-                            'No attendance records found for this period.',
-                            style: TextStyle(fontSize: 14, color: AppTheme.textSecondary),
-                          ),
-                        ),
-                      )
-                    else
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 400),
-                        child: ListView.builder(
-                          shrinkWrap: true,
-                          itemCount: rollupData.length,
-                          itemBuilder: (ctx, i) {
-                            final c = rollupData[i];
-                            final name = c['contractor_name'] ?? 'Contractor';
-                            final totalWorkers = c['total_workers'] ?? 0;
-                            final labourers = c['total_labourers'] ?? 0;
-                            final mistris = c['total_mistris'] ?? 0;
-                            final maatiKata = c['total_maati_kata'] ?? 0;
-                            final santras = c['total_santras'] ?? 0;
-                            final sitesCount = c['sites_count'] ?? 0;
-
-                            return Card(
-                              margin: const EdgeInsets.only(bottom: 8),
-                              elevation: 1,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                side: BorderSide(color: isDark ? Colors.white12 : Colors.black12),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            name,
-                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                                          ),
-                                        ),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                          decoration: BoxDecoration(
-                                            color: Colors.teal.withValues(alpha: 0.15),
-                                            borderRadius: BorderRadius.circular(8),
-                                          ),
-                                          child: Text(
-                                            '$totalWorkers workers',
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.bold,
-                                              color: Colors.teal,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      'Active across $sitesCount site(s)',
-                                      style: TextStyle(fontSize: 11, color: isDark ? Colors.white60 : Colors.black54),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Wrap(
-                                      spacing: 6,
-                                      runSpacing: 4,
-                                      children: [
-                                        _buildTradeBadge('Labourers: $labourers', Colors.blue, isDark),
-                                        _buildTradeBadge('Mistris: $mistris', Colors.teal, isDark),
-                                        _buildTradeBadge('Maati-Kata: $maatiKata', Colors.deepOrange, isDark),
-                                        _buildTradeBadge('Santras: $santras', Colors.purple, isDark),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-
-        if (isWindowsDesktop) {
-          return Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 580),
-              child: Container(
-                decoration: AppTheme.desktopPaneDecoration(context, radius: 24),
-                child: content,
-              ),
-            ),
-          );
-        }
-        return content;
-      },
-    );
-  }
-
-  Widget _buildRollupRangeChip(String value, String label, String current, Function(String) onSelect) {
-    final isSelected = current == value;
-    return ChoiceChip(
-      label: Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-      selected: isSelected,
-      onSelected: (val) {
-        if (val) onSelect(value);
-      },
-    );
-  }
-
-  Widget _buildTradeBadge(String text, Color color, bool isDark) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: isDark ? 0.2 : 0.12),
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color),
-      ),
+      maxWidth: 620,
+      builder: (_) => const _ContractorRollupSheet(),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
     final user = ref.watch(authProvider).currentUser;
+    final canEdit = user?.role.canEdit ?? false;
     final isAdmin = user?.role.isAdmin ?? false;
+    final isWide = MediaQuery.sizeOf(context).width >= 640;
 
-    if (isWindowsDesktop) {
-      return Scaffold(
-        backgroundColor: Colors.transparent,
-        body: _isLoadingProject
-            ? const Center(child: CircularProgressIndicator())
-            : DesktopSectionShell(
-                title: 'Attendance Roster',
-                actions: [
-                  if (isAdmin)
-                    OutlinedButton.icon(
-                      onPressed: () => _showCrossSiteContractorRollup(context),
-                      icon: const Icon(Icons.analytics_outlined),
-                      label: const Text('Cross-Site Rollup'),
-                    ),
-                  OutlinedButton.icon(
-                    onPressed: () => _showManageContractorsDialog(context),
-                    icon: const Icon(Icons.group_outlined),
-                    label: const Text('Contractors'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () => _showExportOptions(context),
-                    icon: const Icon(Icons.download_rounded),
-                    label: const Text('Reports'),
-                  ),
-                ],
-                child: Row(
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (_loadError != null && _contractors.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                l.connectionError,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              Text(_loadError!, textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              FilledButton(onPressed: _loadInitial, child: Text(l.retry)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        // Top header bar
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+          decoration: BoxDecoration(
+            color: cs.surface,
+            border: Border(
+              bottom: BorderSide(color: AppTheme.outlineColor(context)),
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      flex: 6,
-                      child: DesktopSurfaceCard(
-                        child: _buildAttendanceForm(desktop: true),
+                    Text(
+                      l.siteCrewTitle,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const SizedBox(width: 18),
-                    Expanded(
-                      flex: 5,
-                      child: DesktopSurfaceCard(
-                        child: _buildRosterPanel(desktop: true),
+                    Text(
+                      l.totalCrewCount(_grandTotalWorkers),
+                      style: AppTheme.tabular(
+                        TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: _grandTotalWorkers > 0
+                              ? cs.primary
+                              : cs.onSurfaceVariant,
+                        ),
                       ),
                     ),
                   ],
                 ),
               ),
-      );
-    }
+              if (canEdit)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 44),
+                  ),
+                  onPressed: _showAddContractorDialog,
+                  icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
+                  label: Text(l.addContractorBtn),
+                ),
+              PopupMenuButton<String>(
+                tooltip: l.moreActionsLabel,
+                icon: const Icon(Icons.more_vert_rounded),
+                onSelected: (v) {
+                  if (v == 'summary') _showCrewSummarySheet();
+                  if (v == 'export') _showExportSheet();
+                  if (v == 'refresh') _loadInitial();
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'summary',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.analytics_outlined, size: 18),
+                        const SizedBox(width: 10),
+                        Text(l.crewSummaryBtn),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'export',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.download_outlined, size: 18),
+                        const SizedBox(width: 10),
+                        Text(l.exportExcelBtn),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'refresh',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.refresh_rounded, size: 18),
+                        const SizedBox(width: 10),
+                        Text(l.refresh),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
 
-    return Scaffold(
-      backgroundColor: AppTheme.background,
-      // We remove the AppBar completely because it's tightly embedded inside the ProjectDashboardScreen IndexedStack natively!
-      body: _isLoadingProject
-          ? const Center(child: CircularProgressIndicator())
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (_isExporting)
-                    Center(
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: 16),
-                        child: CircularProgressIndicator(
-                          color: AppTheme.accent,
-                        ),
+        Expanded(
+          child: _contractors.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.groups_outlined,
+                        size: 48,
+                        color: cs.onSurfaceVariant,
                       ),
-                    )
-                  else
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
+                      const SizedBox(height: 12),
+                      Text(
+                        l.noContractorsYet,
+                        style: TextStyle(color: cs.onSurfaceVariant),
+                      ),
+                      if (canEdit) ...[
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: _showAddContractorDialog,
+                          icon: const Icon(Icons.add_rounded),
+                          label: Text(l.addContractorBtn),
+                        ),
+                      ],
+                    ],
+                  ),
+                )
+              : Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 920),
+                    child: RefreshIndicator(
+                      onRefresh: _loadInitial,
+                      child: ListView.separated(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: _contractors.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 12),
+                        itemBuilder: (context, idx) {
+                          final contractor = _contractors[idx];
+                          final name = (contractor['name'] ?? '')
+                              .toString()
+                              .trim();
+                          final draft = _drafts.putIfAbsent(
+                            name,
+                            () => _ContractorDraft(contractorName: name),
+                          );
+                          final isExpanded = _expandedContractors.contains(
+                            name,
+                          );
+
+                          return _buildContractorCard(
+                            contractor: contractor,
+                            name: name,
+                            draft: draft,
+                            isExpanded: isExpanded,
+                            canEdit: canEdit,
+                            isAdmin: isAdmin,
+                            isWide: isWide,
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+
+        if (canEdit && _contractors.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            decoration: BoxDecoration(
+              color: cs.surface,
+              border: Border(
+                top: BorderSide(color: AppTheme.outlineColor(context)),
+              ),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 920),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (isAdmin)
-                              TextButton.icon(
-                                onPressed: () =>
-                                    _showCrossSiteContractorRollup(context),
-                                icon: const Icon(
-                                  Icons.analytics_outlined,
-                                  size: 18,
-                                  color: Colors.teal,
-                                ),
-                                label: const Text(
-                                  'Cross-Site',
-                                  style: TextStyle(
-                                    color: Colors.teal,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            TextButton.icon(
-                              onPressed: () =>
-                                  _showManageContractorsDialog(context),
-                              icon: Icon(
-                                Icons.group,
-                                size: 18,
-                                color: AppTheme.accent,
-                              ),
-                              label: Text(
-                                'Contractors',
-                                style: TextStyle(
-                                  color: AppTheme.accent,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                            Text(
+                              l.totalCrewCount(_grandTotalWorkers),
+                              style: AppTheme.tabular(
+                                Theme.of(context).textTheme.titleMedium!
+                                    .copyWith(fontWeight: FontWeight.w700),
                               ),
                             ),
-                            TextButton.icon(
-                              onPressed: () => _showExportOptions(context),
-                              icon: Icon(
-                                Icons.download,
-                                size: 18,
-                                color: AppTheme.primary,
-                              ),
-                              label: Text(
-                                'Reports',
+                            if (_hasAnyEntries)
+                              Text(
+                                l.attendanceDraftNotice,
                                 style: TextStyle(
-                                  color: AppTheme.primary,
-                                  fontWeight: FontWeight.w600,
+                                  fontSize: 12,
+                                  color: cs.onSurfaceVariant,
                                 ),
                               ),
-                            ),
                           ],
                         ),
                       ),
+                      const SizedBox(width: 12),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 48),
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                        ),
+                        onPressed: (!_hasAnyEntries || _isSaving)
+                            ? null
+                            : _saveTodayAttendance,
+                        icon: _isSaving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.check_rounded),
+                        label: Text(l.saveAttendanceBtn),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildContractorCard({
+    required Map<String, dynamic> contractor,
+    required String name,
+    required _ContractorDraft draft,
+    required bool isExpanded,
+    required bool canEdit,
+    required bool isAdmin,
+    required bool isWide,
+  }) {
+    final l = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
+    final hasCount = draft.total > 0;
+
+    return Container(
+      decoration: AppTheme.cardDecoration(
+        context,
+        borderColor: hasCount ? cs.primary.withValues(alpha: 0.5) : null,
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            onTap: () {
+              setState(() {
+                if (isExpanded) {
+                  _expandedContractors.remove(name);
+                } else {
+                  _expandedContractors.add(name);
+                }
+              });
+            },
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      name,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  const SizedBox(height: 8),
-                  _buildAttendanceForm(desktop: false),
-                  const SizedBox(height: 16),
-                  _buildRosterPanel(desktop: false),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: hasCount
+                          ? cs.primary.withValues(alpha: 0.12)
+                          : AppTheme.secondarySurfaceColor(context),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      l.totalCrewCount(draft.total),
+                      style: AppTheme.tabular(
+                        TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: hasCount ? cs.primary : cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (isAdmin)
+                    IconButton(
+                      constraints: const BoxConstraints(
+                        minWidth: 44,
+                        minHeight: 44,
+                      ),
+                      tooltip: l.delete,
+                      icon: Icon(
+                        Icons.delete_outline_rounded,
+                        size: 20,
+                        color: cs.error,
+                      ),
+                      onPressed: () => _confirmDeleteContractor(contractor),
+                    ),
+                  Icon(
+                    isExpanded
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    color: cs.onSurfaceVariant,
+                  ),
                 ],
               ),
             ),
+          ),
+          if (isExpanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Divider(height: 1),
+                  const SizedBox(height: 12),
+                  _buildTradesGrid(draft, canEdit, isWide, l),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    key: ValueKey('note_$name'),
+                    initialValue: draft.workDescription,
+                    enabled: canEdit,
+                    onChanged: (v) {
+                      draft.workDescription = v;
+                      _persistDrafts();
+                    },
+                    decoration: InputDecoration(
+                      labelText: l.workNotesOptionalHint,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTradesGrid(
+    _ContractorDraft draft,
+    bool canEdit,
+    bool isWide,
+    AppLocalizations l,
+  ) {
+    final fields = [
+      (
+        l.tradeHelpers,
+        draft.labourers.toDouble(),
+        (double v) {
+          setState(() => draft.labourers = v.round());
+          _persistDrafts();
+        },
+      ),
+      (
+        l.tradeMasons,
+        draft.mistris.toDouble(),
+        (double v) {
+          setState(() => draft.mistris = v.round());
+          _persistDrafts();
+        },
+      ),
+      (
+        l.tradeEarthwork,
+        draft.maatiKata.toDouble(),
+        (double v) {
+          setState(() => draft.maatiKata = v.round());
+          _persistDrafts();
+        },
+      ),
+      (
+        l.tradeCentering,
+        draft.santras.toDouble(),
+        (double v) {
+          setState(() => draft.santras = v.round());
+          _persistDrafts();
+        },
+      ),
+    ];
+
+    if (isWide) {
+      return Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: StepperCounterTile(
+                  label: fields[0].$1,
+                  value: fields[0].$2,
+                  unit: '',
+                  quickIncrements: const [5, 10],
+                  onChanged: canEdit ? fields[0].$3 : (_) {},
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: StepperCounterTile(
+                  label: fields[1].$1,
+                  value: fields[1].$2,
+                  unit: '',
+                  quickIncrements: const [5, 10],
+                  onChanged: canEdit ? fields[1].$3 : (_) {},
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: StepperCounterTile(
+                  label: fields[2].$1,
+                  value: fields[2].$2,
+                  unit: '',
+                  quickIncrements: const [5, 10],
+                  onChanged: canEdit ? fields[2].$3 : (_) {},
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: StepperCounterTile(
+                  label: fields[3].$1,
+                  value: fields[3].$2,
+                  unit: '',
+                  quickIncrements: const [5, 10],
+                  onChanged: canEdit ? fields[3].$3 : (_) {},
+                ),
+              ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      children: fields
+          .map(
+            (f) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: StepperCounterTile(
+                label: f.$1,
+                value: f.$2,
+                unit: '',
+                quickIncrements: const [5, 10],
+                onChanged: canEdit ? f.$3 : (_) {},
+              ),
+            ),
+          )
+          .toList(),
+    );
+  }
+}
+
+class _ContractorDraft {
+  final String contractorName;
+  int labourers;
+  int mistris;
+  int maatiKata;
+  int santras;
+  String workDescription;
+
+  _ContractorDraft({
+    required this.contractorName,
+    this.labourers = 0,
+    this.mistris = 0,
+    this.maatiKata = 0,
+    this.santras = 0,
+    this.workDescription = '',
+  });
+
+  int get total => labourers + mistris + maatiKata + santras;
+  bool get hasContent => total > 0 || workDescription.trim().isNotEmpty;
+
+  void reset() {
+    labourers = 0;
+    mistris = 0;
+    maatiKata = 0;
+    santras = 0;
+    workDescription = '';
+  }
+
+  Map<String, dynamic> toJson() => {
+    'contractor_name': contractorName,
+    'labourers_count': labourers,
+    'mistris_count': mistris,
+    'maati_kata_count': maatiKata,
+    'santras_count': santras,
+    'work_description': workDescription.trim(),
+  };
+}
+
+class _ContractorRollupSheet extends StatefulWidget {
+  const _ContractorRollupSheet();
+
+  @override
+  State<_ContractorRollupSheet> createState() => _ContractorRollupSheetState();
+}
+
+class _ContractorRollupSheetState extends State<_ContractorRollupSheet> {
+  String _selectedRange = 'week';
+  bool _isLoading = true;
+  String? _errorText;
+  List<Map<String, dynamic>> _rollupData = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchRollup();
+  }
+
+  Future<void> _fetchRollup() async {
+    setState(() {
+      _isLoading = true;
+      _errorText = null;
+    });
+    try {
+      final res = await apiClient.get(
+        '/attendance/contractors-rollup?range=$_selectedRange',
+      );
+      if (mounted) {
+        setState(() {
+          _rollupData = res.data is List
+              ? (res.data as List)
+                    .whereType<Map>()
+                    .map((e) => Map<String, dynamic>.from(e))
+                    .toList()
+              : [];
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _errorText = extractErrorMessage(e);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.82,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    l.contractorSummaryTitle,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  constraints: const BoxConstraints(
+                    minWidth: 44,
+                    minHeight: 44,
+                  ),
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children:
+                  [
+                    ('today', l.rollupPeriodToday),
+                    ('week', l.rollupPeriodWeek),
+                    ('month', l.rollupPeriodMonth),
+                  ].map((pair) {
+                    return ChoiceChip(
+                      label: Text(pair.$2),
+                      selected: _selectedRange == pair.$1,
+                      onSelected: (sel) {
+                        if (sel) {
+                          setState(() => _selectedRange = pair.$1);
+                          _fetchRollup();
+                        }
+                      },
+                    );
+                  }).toList(),
+            ),
+            const SizedBox(height: 12),
+            Flexible(
+              child: _isLoading
+                  ? const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  : _errorText != null
+                  ? Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(
+                        _errorText!,
+                        style: TextStyle(color: cs.error),
+                      ),
+                    )
+                  : _rollupData.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        l.noContractorsYet,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: cs.onSurfaceVariant),
+                      ),
+                    )
+                  : ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: _rollupData.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (_, i) {
+                        final c = _rollupData[i];
+                        final name = (c['contractor_name'] ?? '').toString();
+                        final total =
+                            (c['total_workers'] as num?)?.toInt() ?? 0;
+                        final helpers = c['total_labourers'] ?? 0;
+                        final masons = c['total_mistris'] ?? 0;
+                        final earth = c['total_maati_kata'] ?? 0;
+                        final center = c['total_santras'] ?? 0;
+
+                        return Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: AppTheme.cardDecoration(
+                            context,
+                            radius: 10,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      name,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    l.totalWorkerDays(total),
+                                    style: AppTheme.tabular(
+                                      TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: cs.primary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${l.tradeHelpers}: $helpers · ${l.tradeMasons}: $masons · ${l.tradeEarthwork}: $earth · ${l.tradeCentering}: $center',
+                                style: AppTheme.tabular(
+                                  TextStyle(
+                                    fontSize: 12,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

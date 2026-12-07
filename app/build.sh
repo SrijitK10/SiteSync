@@ -19,6 +19,6 @@ flutter config --enable-web
 flutter pub get
 
 echo "🏗 Building Web App..."
-flutter build web --release
+flutter build web --release --dart-define=LOCAL_BACKEND=false --dart-define=API_URL="${API_URL:-https://sitesync-backend.vercel.app}"
 
 echo "✅ Build Complete!"

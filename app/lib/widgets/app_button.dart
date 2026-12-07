@@ -1,13 +1,12 @@
 import 'package:flutter/material.dart';
-import '../theme/app_theme.dart';
-import '../services/platform_utils.dart';
 
 class AppButton extends StatelessWidget {
   final String text;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
   final bool isLoading;
   final Color? color;
   final Color? textColor;
+  final IconData? icon;
 
   const AppButton({
     super.key,
@@ -16,70 +15,57 @@ class AppButton extends StatelessWidget {
     this.isLoading = false,
     this.color,
     this.textColor,
+    this.icon,
   });
 
   @override
   Widget build(BuildContext context) {
-    final isWindows = isWindowsDesktop;
-    final background = color ?? Theme.of(context).colorScheme.primary;
-    final foreground = textColor ?? Theme.of(context).colorScheme.onPrimary;
-    final borderRadius = BorderRadius.circular(isWindows ? 18 : 8);
+    final colorScheme = Theme.of(context).colorScheme;
+    final background = color ?? colorScheme.primary;
+    final foreground = textColor ?? colorScheme.onPrimary;
+
+    final child = isLoading
+        ? SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(
+              color: foreground,
+              strokeWidth: 2,
+            ),
+          )
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 18, color: foreground),
+                const SizedBox(width: 8),
+              ],
+              Flexible(
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          );
 
     return SizedBox(
       width: double.infinity,
-      height: isWindows ? 54 : 48,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: isWindows ? null : background,
-          gradient: isWindows
-              ? LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    Color.lerp(background, Colors.white, 0.08)!,
-                    Color.lerp(background, AppTheme.accent, 0.1)!,
-                  ],
-                )
-              : null,
-          borderRadius: borderRadius,
-          boxShadow: isWindows
-              ? [
-                  BoxShadow(
-                    color: background.withValues(alpha: 0.24),
-                    blurRadius: 22,
-                    offset: const Offset(0, 12),
-                  ),
-                ]
-              : null,
-        ),
-        child: ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Colors.transparent,
-            foregroundColor: foreground,
-            disabledBackgroundColor: Colors.transparent,
-            disabledForegroundColor: foreground.withValues(alpha: 0.8),
-            shadowColor: Colors.transparent,
-            shape: RoundedRectangleBorder(borderRadius: borderRadius),
-            padding: EdgeInsets.symmetric(horizontal: isWindows ? 22 : 16),
+      height: 48,
+      child: FilledButton(
+        style: FilledButton.styleFrom(
+          backgroundColor: background,
+          foregroundColor: foreground,
+          disabledBackgroundColor: background.withValues(alpha: 0.45),
+          disabledForegroundColor: foreground.withValues(alpha: 0.75),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
           ),
-          onPressed: isLoading ? null : onPressed,
-          child: isLoading
-              ? SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CircularProgressIndicator(
-                    color: foreground,
-                    strokeWidth: 2,
-                  ),
-                )
-              : Text(
-                  text,
-                  style: AppTheme.body.copyWith(
-                    color: foreground,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
         ),
+        onPressed: isLoading ? null : onPressed,
+        child: child,
       ),
     );
   }

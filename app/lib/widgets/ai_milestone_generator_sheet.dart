@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import '../l10n/app_localizations.dart';
 import '../services/api_client.dart';
-import '../theme/app_theme.dart';
 import '../services/platform_utils.dart';
+import '../theme/app_theme.dart';
+import 'app_text_field.dart';
 
+/// Suggests structured work phases and checklist tasks for a project or flat,
+/// letting the user review and select which phases to add before applying.
 class AiMilestoneGeneratorSheet extends StatefulWidget {
   final String projectId;
   final List<Map<String, dynamic>> flats;
@@ -17,6 +21,7 @@ class AiMilestoneGeneratorSheet extends StatefulWidget {
     required this.onWorkflowApplied,
   });
 
+  /// Opens the adaptive work-plan sheet.
   static Future<void> show(
     BuildContext context, {
     required String projectId,
@@ -24,11 +29,10 @@ class AiMilestoneGeneratorSheet extends StatefulWidget {
     String? initialFlatId,
     required VoidCallback onWorkflowApplied,
   }) {
-    return showModalBottomSheet(
+    return AppTheme.showAdaptiveSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: isWindowsDesktop ? Colors.transparent : AppTheme.background,
-      builder: (ctx) => AiMilestoneGeneratorSheet(
+      maxWidth: 620,
+      builder: (_) => AiMilestoneGeneratorSheet(
         projectId: projectId,
         flats: flats,
         initialFlatId: initialFlatId,
@@ -38,424 +42,364 @@ class AiMilestoneGeneratorSheet extends StatefulWidget {
   }
 
   @override
-  State<AiMilestoneGeneratorSheet> createState() => _AiMilestoneGeneratorSheetState();
+  State<AiMilestoneGeneratorSheet> createState() =>
+      _AiMilestoneGeneratorSheetState();
 }
 
 class _AiMilestoneGeneratorSheetState extends State<AiMilestoneGeneratorSheet> {
-  String _selectedScope = 'full_project'; // 'full_project', 'flat', 'common_area', 'custom'
-  String? _selectedFlatId;
-  final TextEditingController _customPromptController = TextEditingController();
+  final TextEditingController _promptController = TextEditingController();
 
+  late String _selectedScope;
+  String? _selectedFlatId;
   bool _isGenerating = false;
   bool _isApplying = false;
+  String? _errorText;
   Map<String, dynamic>? _generatedPlan;
+  final Set<int> _selectedMilestoneIndices = {};
 
   @override
   void initState() {
     super.initState();
-    if (widget.initialFlatId != null) {
-      _selectedFlatId = widget.initialFlatId;
-      _selectedScope = 'flat';
-    }
+    _selectedScope = widget.initialFlatId != null && widget.flats.isNotEmpty
+        ? 'flat'
+        : 'full_project';
+    _selectedFlatId = widget.initialFlatId ??
+        (widget.flats.isNotEmpty ? widget.flats.first['id']?.toString() : null);
   }
 
   @override
   void dispose() {
-    _customPromptController.dispose();
+    _promptController.dispose();
     super.dispose();
   }
 
-  Future<void> _handleGenerate() async {
+  Future<void> _generatePlan() async {
     setState(() {
       _isGenerating = true;
+      _errorText = null;
       _generatedPlan = null;
+      _selectedMilestoneIndices.clear();
     });
 
-    try {
-      String? areaName;
-      if (_selectedFlatId != null) {
-        final f = widget.flats.firstWhere(
-          (flat) => flat['id'].toString() == _selectedFlatId,
-          orElse: () => {},
-        );
-        areaName = f['flat_number']?.toString();
-      }
+    String? areaName;
+    if (_selectedScope == 'flat' && _selectedFlatId != null) {
+      final flat = widget.flats.cast<Map<String, dynamic>?>().firstWhere(
+        (f) => f?['id']?.toString() == _selectedFlatId,
+        orElse: () => null,
+      );
+      areaName = flat?['flat_number']?.toString();
+    }
 
-      final res = await apiClient.post('/assistant/workflow/generate', data: {
-        'projectId': widget.projectId,
-        'targetScope': _selectedScope == 'custom' ? 'full_project' : _selectedScope,
-        'flatId': _selectedScope == 'flat' ? _selectedFlatId : null,
-        'areaName': areaName,
-        'prompt': _selectedScope == 'custom'
-            ? _customPromptController.text.trim()
-            : (_selectedScope == 'flat' ? 'Comprehensive interior and civil finishing with marble and tile work' : null),
-      });
+    try {
+      final customPrompt = _promptController.text.trim();
+      final res = await apiClient.post(
+        '/assistant/workflow/generate',
+        data: {
+          'projectId': widget.projectId,
+          'targetScope': _selectedScope,
+          'flatId': _selectedScope == 'flat' ? _selectedFlatId : null,
+          'areaName': areaName,
+          if (customPrompt.isNotEmpty)
+            'prompt': customPrompt
+          else if (_selectedScope == 'flat')
+            'prompt': 'Interior and civil finishing tasks',
+        },
+      );
+
+      final plan = Map<String, dynamic>.from(res.data as Map);
+      final milestones = (plan['milestones'] as List?) ?? [];
 
       if (mounted) {
         setState(() {
-          _generatedPlan = Map<String, dynamic>.from(res.data as Map);
+          _generatedPlan = plan;
+          _selectedMilestoneIndices.addAll(
+            List<int>.generate(milestones.length, (i) => i),
+          );
           _isGenerating = false;
         });
       }
     } catch (e) {
-      debugPrint('Error generating workflow: $e');
       if (mounted) {
-        setState(() => _isGenerating = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to generate workflow: $e')),
-        );
+        setState(() {
+          _isGenerating = false;
+          _errorText = extractErrorMessage(e);
+        });
       }
     }
   }
 
-  Future<void> _handleApply() async {
-    if (_generatedPlan == null) return;
-    setState(() => _isApplying = true);
+  Future<void> _applySelected() async {
+    if (_generatedPlan == null || _selectedMilestoneIndices.isEmpty) return;
+    final allMilestones = (_generatedPlan!['milestones'] as List?) ?? [];
+    final chosenMilestones = _selectedMilestoneIndices
+        .where((i) => i >= 0 && i < allMilestones.length)
+        .map((i) => allMilestones[i])
+        .toList();
+    if (chosenMilestones.isEmpty) return;
+
+    setState(() {
+      _isApplying = true;
+      _errorText = null;
+    });
 
     try {
-      final milestones = _generatedPlan!['milestones'] as List? ?? [];
-      await apiClient.post('/assistant/workflow/apply', data: {
-        'projectId': widget.projectId,
-        'flatId': _generatedPlan!['flat_id'],
-        'areaName': _generatedPlan!['area_name'],
-        'milestones': milestones,
-      });
+      await apiClient.post(
+        '/assistant/workflow/apply',
+        data: {
+          'projectId': widget.projectId,
+          'flatId':
+              _selectedScope == 'flat' ? (_generatedPlan!['flat_id'] ?? _selectedFlatId) : null,
+          'areaName': _generatedPlan!['area_name'],
+          'milestones': chosenMilestones,
+        },
+      );
 
       widget.onWorkflowApplied();
-      if (mounted) {
-        Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            backgroundColor: AppTheme.success,
-            content: Text('Workflow milestones and subtasks successfully applied to pipeline!'),
-          ),
-        );
-      }
+      if (mounted) Navigator.pop(context);
     } catch (e) {
-      debugPrint('Error applying workflow: $e');
       if (mounted) {
-        setState(() => _isApplying = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to apply workflow: $e')),
-        );
+        setState(() {
+          _isApplying = false;
+          _errorText = extractErrorMessage(e);
+        });
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final content = FractionallySizedBox(
-      heightFactor: 0.92,
-      child: Padding(
-        padding: EdgeInsets.only(
-          left: 20,
-          right: 20,
-          top: 20,
-          bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+    final l = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
+    final milestones = (_generatedPlan?['milestones'] as List?) ?? [];
+
+    int selectedTaskCount = 0;
+    for (final idx in _selectedMilestoneIndices) {
+      if (idx >= 0 && idx < milestones.length && milestones[idx] is Map) {
+        final tasks = (milestones[idx]['tasks'] as List?) ?? [];
+        selectedTaskCount += tasks.isEmpty ? 1 : tasks.length;
+      }
+    }
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        16,
+        20,
+        MediaQuery.viewInsetsOf(context).bottom + 20,
+      ),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
         ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Header
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppTheme.accent.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(Icons.auto_awesome, color: AppTheme.accent, size: 22),
-                ),
-                const SizedBox(width: 12),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'AI Construction Workflow Agent',
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                      ),
-                      Text(
-                        'Auto-generate milestones & subtasks from foundation to completion',
-                        style: TextStyle(fontSize: 12, color: isDark ? Colors.white60 : Colors.black54),
-                      ),
-                    ],
+                  child: Text(
+                    l.suggestWorkPlanTitle,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close),
-                  onPressed: () => Navigator.pop(context),
+                  constraints:
+                      const BoxConstraints(minWidth: 44, minHeight: 44),
+                  icon: const Icon(Icons.close_rounded),
+                  tooltip: l.closeBtn,
+                  onPressed:
+                      (_isGenerating || _isApplying) ? null : () => Navigator.pop(context),
                 ),
               ],
             ),
-            const Divider(height: 24),
-
-            // Scope Selector
-            const Text('Select Generation Scope', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                _buildScopeChip('full_project', '🏗️ Foundation to Completion', 'Whole Project'),
-                _buildScopeChip('flat', '🚪 Flat / Unit Finishes', 'Apartment Flat'),
-                _buildScopeChip('common_area', '🏢 Common Infrastructure', 'Roof, Lift, Garage'),
-                _buildScopeChip('custom', '✍️ Custom AI Prompt', 'Special Scope'),
-              ],
-            ),
-            const SizedBox(height: 12),
-
-            // Target flat dropdown if flat scope selected
-            if (_selectedScope == 'flat' || _selectedScope == 'common_area') ...[
-              DropdownButtonFormField<String>(
-                initialValue: _selectedFlatId,
-                decoration: InputDecoration(
-                  labelText: _selectedScope == 'flat' ? 'Select Target Flat' : 'Select Common Facility',
-                  filled: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                ),
-                items: widget.flats
-                    .where((f) => _selectedScope == 'flat'
-                        ? f['category'] != 'common_area'
-                        : f['category'] == 'common_area')
-                    .map((f) => DropdownMenuItem(
-                          value: f['id'].toString(),
-                          child: Text('${f['category'] == 'common_area' ? '🏢 ' : '🚪 Flat '}${f['flat_number']}'),
-                        ))
-                    .toList(),
-                onChanged: (v) => setState(() => _selectedFlatId = v),
-              ),
-              const SizedBox(height: 12),
-            ],
-
-            // Custom prompt textfield if custom selected
-            if (_selectedScope == 'custom') ...[
-              TextField(
-                controller: _customPromptController,
-                maxLines: 2,
-                decoration: InputDecoration(
-                  labelText: 'Describe what you need AI to generate',
-                  hintText: 'e.g. Detailed Italian marble flooring pipeline starting from material ordering to 5-stage polish...',
-                  filled: true,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-
-            // Generate Button
-            SizedBox(
-              width: double.infinity,
-              height: 44,
-              child: FilledButton.icon(
-                onPressed: _isGenerating ? null : _handleGenerate,
-                icon: _isGenerating
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                    : const Icon(Icons.psychology_outlined, size: 20),
-                label: Text(
-                  _isGenerating ? 'AI Architect is Generating Milestones...' : 'Generate Milestones with AI',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Preview Section
-            Expanded(
-              child: _generatedPlan == null
-                  ? Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.hub_outlined, size: 54, color: isDark ? Colors.white24 : Colors.black26),
-                          const SizedBox(height: 12),
-                          Text(
-                            'Click Generate to view the AI construction breakdown',
-                            style: TextStyle(fontSize: 13, color: isDark ? Colors.white60 : Colors.black54),
-                          ),
-                        ],
+            const SizedBox(height: 10),
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      l.workScopeLabel,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        color: cs.onSurfaceVariant,
                       ),
-                    )
-                  : _buildGeneratedPlanPreview(isDark),
-            ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ChoiceChip(
+                          label: Text(l.wholeProjectOption),
+                          selected: _selectedScope == 'full_project',
+                          onSelected: (sel) {
+                            if (sel) {
+                              setState(() {
+                                _selectedScope = 'full_project';
+                                _generatedPlan = null;
+                              });
+                            }
+                          },
+                        ),
+                        if (widget.flats.isNotEmpty)
+                          ChoiceChip(
+                            label: Text(l.specificFlatOption),
+                            selected: _selectedScope == 'flat',
+                            onSelected: (sel) {
+                              if (sel) {
+                                setState(() {
+                                  _selectedScope = 'flat';
+                                  _selectedFlatId ??=
+                                      widget.flats.first['id']?.toString();
+                                  _generatedPlan = null;
+                                });
+                              }
+                            },
+                          ),
+                      ],
+                    ),
+                    if (_selectedScope == 'flat' && widget.flats.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String?>(
+                        initialValue: _selectedFlatId,
+                        decoration: InputDecoration(
+                          labelText: l.flatOrAreaLabel,
+                          border: const OutlineInputBorder(),
+                        ),
+                        items: widget.flats
+                            .map(
+                              (f) => DropdownMenuItem<String?>(
+                                value: f['id']?.toString(),
+                                child: Text(
+                                  f['area_type'] == 'common_area'
+                                      ? (f['flat_number'] ?? l.commonAreaLabel)
+                                            .toString()
+                                      : '${l.flat} ${f['flat_number'] ?? ''}',
+                                ),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (v) => setState(() => _selectedFlatId = v),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    AppTextField(
+                      label: l.notesLabel,
+                      hint: l.buildingTypeHint,
+                      controller: _promptController,
+                      maxLines: 2,
+                    ),
+                    const SizedBox(height: 14),
+                    FilledButton.icon(
+                      style:
+                          FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+                      onPressed: _isGenerating ? null : _generatePlan,
+                      icon: _isGenerating
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.playlist_add_check_rounded),
+                      label: Text(l.generatePlanBtn),
+                    ),
+                    if (_errorText != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        _errorText!,
+                        style: TextStyle(color: cs.error),
+                      ),
+                    ],
+                    if (milestones.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      Text(
+                        l.suggestedTasksCount(selectedTaskCount),
+                        style: AppTheme.tabular(
+                          Theme.of(context).textTheme.titleSmall!.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      ...milestones.asMap().entries.map((entry) {
+                        final idx = entry.key;
+                        final m = entry.value as Map? ?? const {};
+                        final mTitle = (m['title'] ?? '').toString();
+                        final tasks = (m['tasks'] as List?) ?? [];
+                        final isSelected = _selectedMilestoneIndices.contains(idx);
 
-            // Apply Button
-            if (_generatedPlan != null) ...[
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: FilledButton.icon(
-                  onPressed: _isApplying ? null : _handleApply,
-                  icon: _isApplying
-                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : const Icon(Icons.check_circle_outline),
-                  label: Text(
-                    _isApplying ? 'Applying to Project Pipeline...' : 'Add Generated Milestones to Project Pipeline',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                  ),
-                  style: FilledButton.styleFrom(backgroundColor: AppTheme.success),
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Container(
+                            decoration: AppTheme.cardDecoration(context, radius: 10),
+                            child: CheckboxListTile(
+                              value: isSelected,
+                              onChanged: (val) {
+                                setState(() {
+                                  if (val == true) {
+                                    _selectedMilestoneIndices.add(idx);
+                                  } else {
+                                    _selectedMilestoneIndices.remove(idx);
+                                  }
+                                });
+                              },
+                              title: Text(
+                                mTitle,
+                                style: const TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: tasks
+                                    .take(4)
+                                    .map(
+                                      (t) => Text(
+                                        '• ${t is Map ? t['title'] ?? '' : t}',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: cs.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                      const SizedBox(height: 10),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 48),
+                        ),
+                        onPressed:
+                            (_selectedMilestoneIndices.isEmpty || _isApplying)
+                                ? null
+                                : _applySelected,
+                        child: _isApplying
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : Text(l.applySelectedTasksBtn(selectedTaskCount)),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-            ],
+            ),
           ],
         ),
       ),
     );
-
-    if (isWindowsDesktop) {
-      return Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680),
-          child: Container(
-            decoration: AppTheme.desktopPaneDecoration(context, radius: 24),
-            child: content,
-          ),
-        ),
-      );
-    }
-
-    return content;
-  }
-
-  Widget _buildScopeChip(String value, String label, String subtitle) {
-    final isSelected = _selectedScope == value;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return ChoiceChip(
-      selected: isSelected,
-      label: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-      selectedColor: AppTheme.primary.withValues(alpha: isDark ? 0.35 : 0.15),
-      onSelected: (val) {
-        if (val) {
-          setState(() {
-            _selectedScope = value;
-            _generatedPlan = null;
-          });
-        }
-      },
-    );
-  }
-
-  Widget _buildGeneratedPlanPreview(bool isDark) {
-    final milestones = _generatedPlan!['milestones'] as List? ?? [];
-    final summary = _generatedPlan!['summary'] ?? '';
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: AppTheme.success.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: AppTheme.success.withValues(alpha: 0.3)),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.check_circle, size: 18, color: AppTheme.success),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  summary,
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        const Text('Generated Milestones & Tasks Preview', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        Expanded(
-          child: ListView.builder(
-            itemCount: milestones.length,
-            itemBuilder: (ctx, i) {
-              final m = milestones[i];
-              final mName = m['milestone_name'] ?? 'Milestone ${i + 1}';
-              final tasks = (m['tasks'] as List?) ?? [];
-
-              return Container(
-                margin: const EdgeInsets.only(bottom: 10),
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF142238) : Colors.white,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: isDark ? Colors.white12 : Colors.black12),
-                ),
-                child: ExpansionTile(
-                  initiallyExpanded: i == 0,
-                  leading: CircleAvatar(
-                    radius: 12,
-                    backgroundColor: AppTheme.accent.withValues(alpha: 0.2),
-                    child: Text('${i + 1}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.accent)),
-                  ),
-                  title: Text(mName, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                  subtitle: Text('${tasks.length} major tasks', style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black45)),
-                  children: tasks.map<Widget>((t) {
-                    final tTitle = t['title'] ?? 'Task';
-                    final tDesc = t['description'] ?? '';
-                    final subtasks = (t['subtasks'] as List?) ?? [];
-
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(Icons.radio_button_unchecked, size: 14, color: AppTheme.accent),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(tTitle, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                              ),
-                            ],
-                          ),
-                          if (tDesc.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(left: 22, top: 2),
-                              child: Text(tDesc, style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.black45)),
-                            ),
-                          if (subtasks.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(left: 22, top: 4, bottom: 4),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: subtasks.map<Widget>((st) {
-                                  final stTitle = typeof(st) == 'string' ? st : (st['title'] ?? '');
-                                  return Padding(
-                                    padding: const EdgeInsets.symmetric(vertical: 2),
-                                    child: Row(
-                                      children: [
-                                        const Text('• ', style: TextStyle(color: AppTheme.success, fontWeight: FontWeight.bold)),
-                                        Expanded(
-                                          child: Text(stTitle.toString(), style: const TextStyle(fontSize: 12)),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                }).toList(),
-                              ),
-                            ),
-                          const Divider(height: 12),
-                        ],
-                      ),
-                    );
-                  }).toList(),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  String typeof(dynamic val) {
-    if (val is String) return 'string';
-    return 'object';
   }
 }

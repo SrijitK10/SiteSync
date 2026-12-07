@@ -27,6 +27,11 @@ Future<void> exportFilePlatform({
     final filePath = '${directory.path}/$fileName';
     final file = File(filePath);
     await file.writeAsBytes(bytes);
-    await Share.shareXFiles([XFile(filePath)], text: shareText ?? fileName);
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile(filePath)],
+        text: shareText ?? fileName,
+      ),
+    );
   }
 }

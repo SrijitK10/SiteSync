@@ -1,6 +1,25 @@
 import 'package:flutter/material.dart';
+import '../l10n/app_localizations.dart';
 import '../theme/app_theme.dart';
+import 'app_text_field.dart';
 
+/// Standard construction categories used consistently across Stock, Orders,
+/// Admin Catalog, and Request sheets.
+const List<String> kMaterialCategories = [
+  'Cement',
+  'Steel',
+  'Aggregates',
+  'Masonry',
+  'Plumbing',
+  'Electrical',
+  'Finishing',
+  'Hardware',
+  'Safety',
+  'General',
+];
+
+/// Searchable grid of catalog items so site staff can pick common materials
+/// without scrolling long lists.
 class VisualMaterialChipGrid extends StatefulWidget {
   final List<Map<String, dynamic>> catalogItems;
   final String? selectedSkuId;
@@ -18,292 +37,191 @@ class VisualMaterialChipGrid extends StatefulWidget {
 }
 
 class _VisualMaterialChipGridState extends State<VisualMaterialChipGrid> {
+  final TextEditingController _searchController = TextEditingController();
   String _selectedCategory = 'all';
+  String _searchQuery = '';
 
-  // Fallback catalog if backend catalog is empty
-  static final List<Map<String, dynamic>> _fallbackCatalog = [
-    {
-      'id': 'sku-cement-ppc',
-      'name': 'Cement PPC (Ultratech / Ambuja)',
-      'category': 'Cement & Concrete',
-      'default_unit': 'Bags',
-      'icon_key': 'cement',
-      'standard_rate_inr': 380,
-    },
-    {
-      'id': 'sku-cement-opc',
-      'name': 'Cement OPC 53 Grade',
-      'category': 'Cement & Concrete',
-      'default_unit': 'Bags',
-      'icon_key': 'cement',
-      'standard_rate_inr': 410,
-    },
-    {
-      'id': 'sku-tmt-12mm',
-      'name': 'TMT Steel Fe 550D - 12mm',
-      'category': 'Steel & Metals',
-      'default_unit': 'Kg',
-      'icon_key': 'steel',
-      'standard_rate_inr': 68,
-    },
-    {
-      'id': 'sku-tmt-16mm',
-      'name': 'TMT Steel Fe 550D - 16mm',
-      'category': 'Steel & Metals',
-      'default_unit': 'Kg',
-      'icon_key': 'steel',
-      'standard_rate_inr': 67,
-    },
-    {
-      'id': 'sku-tmt-10mm',
-      'name': 'TMT Steel Fe 550D - 10mm',
-      'category': 'Steel & Metals',
-      'default_unit': 'Kg',
-      'icon_key': 'steel',
-      'standard_rate_inr': 69,
-    },
-    {
-      'id': 'sku-river-sand',
-      'name': 'River Sand (Coarse / Plaster)',
-      'category': 'Sand & Aggregates',
-      'default_unit': 'Tons',
-      'icon_key': 'sand',
-      'standard_rate_inr': 1850,
-    },
-    {
-      'id': 'sku-stone-chips-20mm',
-      'name': 'Stone Chips 20mm (Granite)',
-      'category': 'Sand & Aggregates',
-      'default_unit': 'Tons',
-      'icon_key': 'aggregate',
-      'standard_rate_inr': 1450,
-    },
-    {
-      'id': 'sku-red-bricks',
-      'name': 'Red Clay Bricks (Class 1)',
-      'category': 'Masonry',
-      'default_unit': 'Pieces',
-      'icon_key': 'bricks',
-      'standard_rate_inr': 11,
-    },
-    {
-      'id': 'sku-aac-blocks',
-      'name': 'AAC Lightweight Blocks 600x200x150',
-      'category': 'Masonry',
-      'default_unit': 'Pieces',
-      'icon_key': 'aac_blocks',
-      'standard_rate_inr': 65,
-    },
-    {
-      'id': 'sku-wall-putty',
-      'name': 'Wall Putty (Birla White / JK)',
-      'category': 'Finishing',
-      'default_unit': 'Bags',
-      'icon_key': 'putty',
-      'standard_rate_inr': 850,
-    },
-    {
-      'id': 'sku-vitrified-tiles',
-      'name': 'Vitrified Floor Tiles 600x600',
-      'category': 'Finishing',
-      'default_unit': 'Boxes',
-      'icon_key': 'tiles',
-      'standard_rate_inr': 720,
-    },
-    {
-      'id': 'sku-pvc-conduit',
-      'name': 'PVC Electrical Conduit 25mm Heavy',
-      'category': 'Electrical',
-      'default_unit': 'Meters',
-      'icon_key': 'conduit',
-      'standard_rate_inr': 38,
-    },
-    {
-      'id': 'sku-copper-wire-25',
-      'name': 'FR Copper Wire 2.5 sq mm (Polycab)',
-      'category': 'Electrical',
-      'default_unit': 'Rolls',
-      'icon_key': 'wire',
-      'standard_rate_inr': 1850,
-    },
-    {
-      'id': 'sku-cpvc-pipe',
-      'name': 'CPVC Pipe 1 inch SDR 11 (Astral)',
-      'category': 'Plumbing',
-      'default_unit': 'Meters',
-      'icon_key': 'pipes',
-      'standard_rate_inr': 140,
-    },
-  ];
-
-  IconData _getIconForCategory(String? category, String? iconKey) {
-    if (iconKey == 'cement') return Icons.domain_add;
-    if (iconKey == 'steel') return Icons.reorder;
-    if (iconKey == 'sand' || iconKey == 'aggregate') return Icons.grain;
-    if (iconKey == 'bricks' || iconKey == 'aac_blocks') return Icons.dashboard;
-    if (iconKey == 'putty' || iconKey == 'tiles') return Icons.format_paint;
-    if (iconKey == 'conduit' || iconKey == 'wire') return Icons.electrical_services;
-    if (iconKey == 'pipes') return Icons.plumbing;
-
-    final cat = (category ?? '').toLowerCase();
-    if (cat.contains('cement')) return Icons.domain_add;
-    if (cat.contains('steel')) return Icons.reorder;
-    if (cat.contains('sand') || cat.contains('aggregate')) return Icons.grain;
-    if (cat.contains('masonry') || cat.contains('brick')) return Icons.dashboard;
-    if (cat.contains('finish') || cat.contains('tile') || cat.contains('paint')) return Icons.format_paint;
-    if (cat.contains('elec')) return Icons.electrical_services;
-    if (cat.contains('plumb')) return Icons.plumbing;
-    return Icons.category_outlined;
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
-  Color _getColorForCategory(String? category) {
-    final cat = (category ?? '').toLowerCase();
-    if (cat.contains('cement')) return Colors.blueGrey;
-    if (cat.contains('steel')) return Colors.indigo;
-    if (cat.contains('sand') || cat.contains('aggregate')) return Colors.amber.shade800;
-    if (cat.contains('masonry')) return Colors.deepOrange;
-    if (cat.contains('finish')) return Colors.purple;
-    if (cat.contains('elec')) return Colors.amber.shade700;
-    if (cat.contains('plumb')) return Colors.teal;
-    return AppTheme.primary;
+  IconData _iconForCategory(String? category) {
+    switch ((category ?? '').toLowerCase()) {
+      case 'civil':
+      case 'cement':
+        return Icons.inventory_2_outlined;
+      case 'steel':
+        return Icons.linear_scale_rounded;
+      case 'aggregates':
+        return Icons.landscape_outlined;
+      case 'plumbing':
+        return Icons.plumbing_outlined;
+      case 'electrical':
+        return Icons.bolt_outlined;
+      case 'finishing':
+        return Icons.format_paint_outlined;
+      case 'safety':
+        return Icons.health_and_safety_outlined;
+      default:
+        return Icons.construction_outlined;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final allItems = widget.catalogItems.isNotEmpty ? widget.catalogItems : _fallbackCatalog;
+    final l = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
+    final allItems = widget.catalogItems;
 
     final categories = <String>{'all'};
     for (final item in allItems) {
-      if (item['category'] != null) {
-        categories.add(item['category'].toString());
-      }
+      final cat = (item['category'] ?? '').toString().trim();
+      if (cat.isNotEmpty) categories.add(cat);
     }
 
-    final filteredItems = allItems.where((item) {
-      if (_selectedCategory != 'all' && item['category'] != _selectedCategory) {
+    final query = _searchQuery.trim().toLowerCase();
+    final filtered = allItems.where((item) {
+      final cat = (item['category'] ?? '').toString().trim();
+      if (_selectedCategory != 'all' &&
+          cat.toLowerCase() != _selectedCategory.toLowerCase()) {
         return false;
       }
-      return true;
+      if (query.isEmpty) return true;
+      final name = (item['name'] ?? '').toString().toLowerCase();
+      return name.contains(query) || cat.toLowerCase().contains(query);
     }).toList();
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Category horizontal scroll chips
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: categories.map((cat) {
-              final isSelected = _selectedCategory == cat;
-              return Padding(
-                padding: const EdgeInsets.only(right: 6, bottom: 8),
-                child: ChoiceChip(
-                  label: Text(
-                    cat == 'all' ? 'All Materials' : cat,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                    ),
-                  ),
-                  selected: isSelected,
-                  onSelected: (val) {
-                    if (val) setState(() => _selectedCategory = cat);
+        AppTextField(
+          label: l.searchMaterialsHint,
+          hint: l.searchMaterialsHint,
+          controller: _searchController,
+          prefixIcon: const Icon(Icons.search_rounded),
+          suffixIcon: _searchQuery.isNotEmpty
+              ? IconButton(
+                  icon: const Icon(Icons.clear_rounded),
+                  onPressed: () {
+                    _searchController.clear();
+                    setState(() => _searchQuery = '');
                   },
-                ),
-              );
-            }).toList(),
-          ),
+                )
+              : null,
+          onChanged: (v) => setState(() => _searchQuery = v),
         ),
-        const SizedBox(height: 8),
-
-        // Grid of material items
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 280),
-          child: GridView.builder(
-            shrinkWrap: true,
-            itemCount: filteredItems.length,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
-              childAspectRatio: 2.2,
+        if (categories.length > 1) ...[
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: categories.map((cat) {
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(cat == 'all' ? l.filterAll : cat),
+                    selected: _selectedCategory == cat,
+                    onSelected: (sel) {
+                      if (sel) setState(() => _selectedCategory = cat);
+                    },
+                  ),
+                );
+              }).toList(),
             ),
-            itemBuilder: (context, index) {
-              final item = filteredItems[index];
-              final isSelected = widget.selectedSkuId == (item['id'] ?? item['_id']);
-              final name = item['name'] ?? 'Material';
-              final category = item['category'] ?? '';
-              final unit = item['default_unit'] ?? 'units';
-              final accentColor = _getColorForCategory(category);
-              final icon = _getIconForCategory(category, item['icon_key']);
-
-              return InkWell(
-                onTap: () => widget.onSelect(item),
-                borderRadius: BorderRadius.circular(10),
-                child: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? accentColor.withValues(alpha: isDark ? 0.25 : 0.12)
-                        : (isDark ? const Color(0xFF1E293B) : Colors.white),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: isSelected ? accentColor : (isDark ? Colors.white12 : Colors.black12),
-                      width: isSelected ? 2 : 1,
-                    ),
-                    boxShadow: isSelected
-                        ? [BoxShadow(color: accentColor.withValues(alpha: 0.2), blurRadius: 4)]
-                        : null,
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: accentColor.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Icon(icon, color: accentColor, size: 20),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              name,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                                color: isSelected ? accentColor : null,
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              unit,
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: isDark ? Colors.white60 : Colors.black54,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (isSelected)
-                        Icon(Icons.check_circle, color: accentColor, size: 18),
-                    ],
-                  ),
-                ),
-              );
-            },
           ),
-        ),
+        ],
+        const SizedBox(height: 10),
+        if (filtered.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Text(
+              l.noStockYet,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: cs.onSurfaceVariant),
+            ),
+          )
+        else
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 240),
+            child: GridView.builder(
+              shrinkWrap: true,
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 220,
+                mainAxisExtent: 64,
+                crossAxisSpacing: 8,
+                mainAxisSpacing: 8,
+              ),
+              itemCount: filtered.length,
+              itemBuilder: (ctx, index) {
+                final item = filtered[index];
+                final id = (item['id'] ?? item['_id'] ?? '').toString();
+                final isSelected = widget.selectedSkuId == id && id.isNotEmpty;
+                final name = (item['name'] ?? '').toString();
+                final unit =
+                    (item['unit'] ?? item['default_unit'] ?? 'units').toString();
+                final category = (item['category'] ?? '').toString();
+
+                return InkWell(
+                  onTap: () => widget.onSelect(item),
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: AppTheme.cardDecoration(
+                      ctx,
+                      radius: 10,
+                      color: isSelected
+                          ? cs.primary.withValues(alpha: 0.08)
+                          : cs.surface,
+                      borderColor: isSelected ? cs.primary : null,
+                      borderWidth: isSelected ? 1.5 : 1,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _iconForCategory(category),
+                          size: 20,
+                          color: isSelected ? cs.primary : cs.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: isSelected ? cs.primary : cs.onSurface,
+                                ),
+                              ),
+                              Text(
+                                unit,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
       ],
     );
   }

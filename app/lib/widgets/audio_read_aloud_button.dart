@@ -1,9 +1,73 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tts/flutter_tts.dart';
-import '../state/auth_provider.dart';
-import '../theme/app_theme.dart';
+import '../l10n/app_localizations.dart';
+import '../state/settings_provider.dart';
 
+/// Tracks which [AudioReadAloudButton] key is currently speaking via a single
+/// shared [FlutterTts] instance so callbacks never overwrite each other.
+class TtsSpeakerNotifier extends Notifier<String?> {
+  late final FlutterTts _tts;
+  bool _initialized = false;
+
+  @override
+  String? build() {
+    if (!_initialized) {
+      _initialized = true;
+      _tts = FlutterTts();
+      _tts.setCompletionHandler(() => state = null);
+      _tts.setCancelHandler(() => state = null);
+      _tts.setErrorHandler((_) => state = null);
+      ref.onDispose(() {
+        _tts.stop();
+      });
+    }
+    return null;
+  }
+
+  /// Toggles playback for [key]. Stops playback if [key] is already speaking.
+  Future<void> toggleSpeak({
+    required String key,
+    required String text,
+    required String locale,
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+
+    final wasSame = state == key;
+    await _tts.stop();
+    if (wasSame) {
+      state = null;
+      return;
+    }
+
+    state = key;
+    try {
+      await _tts.setLanguage(locale);
+      await _tts.setSpeechRate(0.5);
+      await _tts.speak(trimmed);
+    } catch (_) {
+      if (state == key) {
+        state = null;
+      }
+    }
+  }
+
+  /// Stops playback only if [key] is the currently active speaker.
+  void stopIfOwned(String key) {
+    if (state == key) {
+      state = null;
+      _tts.stop();
+    }
+  }
+}
+
+final ttsSpeakerProvider = NotifierProvider<TtsSpeakerNotifier, String?>(
+  TtsSpeakerNotifier.new,
+);
+
+/// Accessible button that reads a short message or task aloud in the active
+/// app language (falling back to translated text when provided).
 class AudioReadAloudButton extends ConsumerStatefulWidget {
   final String text;
   final Map<String, dynamic>? translations;
@@ -13,79 +77,60 @@ class AudioReadAloudButton extends ConsumerStatefulWidget {
     super.key,
     required this.text,
     this.translations,
-    this.iconSize = 18,
+    this.iconSize = 20,
   });
 
   @override
-  ConsumerState<AudioReadAloudButton> createState() => _AudioReadAloudButtonState();
+  ConsumerState<AudioReadAloudButton> createState() =>
+      _AudioReadAloudButtonState();
 }
 
 class _AudioReadAloudButtonState extends ConsumerState<AudioReadAloudButton> {
-  static final FlutterTts _tts = FlutterTts();
-  bool _isPlaying = false;
+  final String _instanceKey = UniqueKey().toString();
+  TtsSpeakerNotifier? _notifier;
 
   @override
-  void initState() {
-    super.initState();
-    _tts.setCompletionHandler(() {
-      if (mounted) setState(() => _isPlaying = false);
-    });
-    _tts.setErrorHandler((_) {
-      if (mounted) setState(() => _isPlaying = false);
-    });
-  }
-
-  Future<void> _speak() async {
-    if (_isPlaying) {
-      await _tts.stop();
-      if (mounted) setState(() => _isPlaying = false);
-      return;
-    }
-
-    final user = ref.read(authProvider).currentUser;
-    final lang = user?.preferredLang ?? 'en';
-
-    String textToRead = widget.text;
-    String ttsLocale = 'en-US';
-
-    if (lang == 'bn') {
-      ttsLocale = 'bn-IN';
-      if (widget.translations != null && widget.translations!['bn'] != null) {
-        textToRead = widget.translations!['bn'].toString();
-      }
-    } else if (lang == 'hi') {
-      ttsLocale = 'hi-IN';
-      if (widget.translations != null && widget.translations!['hi'] != null) {
-        textToRead = widget.translations!['hi'].toString();
-      }
-    }
-
-    try {
-      setState(() => _isPlaying = true);
-      await _tts.setLanguage(ttsLocale);
-      await _tts.setSpeechRate(0.5);
-      await _tts.setVolume(1.0);
-      await _tts.setPitch(1.0);
-      await _tts.speak(textToRead);
-    } catch (e) {
-      debugPrint('TTS Error: $e');
-      if (mounted) setState(() => _isPlaying = false);
-    }
+  void dispose() {
+    _notifier?.stopIfOwned(_instanceKey);
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    _notifier = ref.read(ttsSpeakerProvider.notifier);
+    final activeKey = ref.watch(ttsSpeakerProvider);
+    final isSpeaking = activeKey == _instanceKey;
+
+    final l = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
+    final lang = ref.watch(appSettingsProvider).locale.languageCode;
+
     return IconButton(
-      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(),
-      iconSize: widget.iconSize,
+      tooltip: isSpeaking ? l.stopReadingTooltip : l.readAloudTooltip,
+      onPressed: () {
+        var textToRead = widget.text;
+        var ttsLocale = 'en-IN';
+        if (lang == 'bn') {
+          ttsLocale = 'bn-IN';
+          final tr = widget.translations?['bn']?.toString().trim();
+          if (tr != null && tr.isNotEmpty) textToRead = tr;
+        } else if (lang == 'hi') {
+          ttsLocale = 'hi-IN';
+          final tr = widget.translations?['hi']?.toString().trim();
+          if (tr != null && tr.isNotEmpty) textToRead = tr;
+        }
+
+        ref
+            .read(ttsSpeakerProvider.notifier)
+            .toggleSpeak(key: _instanceKey, text: textToRead, locale: ttsLocale);
+      },
       icon: Icon(
-        _isPlaying ? Icons.volume_up_rounded : Icons.volume_down_rounded,
-        color: _isPlaying ? AppTheme.accent : AppTheme.textSecondary,
+        isSpeaking ? Icons.stop_circle_rounded : Icons.volume_up_rounded,
+        size: widget.iconSize,
+        color: isSpeaking ? cs.primary : cs.onSurfaceVariant,
       ),
-      tooltip: 'Listen aloud',
-      onPressed: _speak,
     );
   }
 }

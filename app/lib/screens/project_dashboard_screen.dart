@@ -1,20 +1,21 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../l10n/app_localizations.dart';
 import '../services/api_client.dart';
-import '../theme/app_theme.dart';
 import '../state/auth_provider.dart';
+import '../state/location_provider.dart';
 import '../state/projects_provider.dart';
 import '../state/unread_tracker_provider.dart';
-import '../state/location_provider.dart';
-import '../services/platform_utils.dart';
-import '../l10n/app_localizations.dart';
+import '../theme/app_theme.dart';
+import '../widgets/notifications_inbox_sheet.dart';
+import '../widgets/sync_status_pill.dart';
 import 'attendance_screen.dart';
 import 'calendar_screen.dart';
-import 'tasks_tab.dart';
 import 'gallery_tab.dart';
 import 'material_requests_screen.dart';
-import '../widgets/sync_status_pill.dart';
+import 'tasks_tab.dart';
 
 class ProjectDashboardScreen extends ConsumerStatefulWidget {
   final String projectId;
@@ -95,13 +96,12 @@ class _ProjectDashboardScreenState
 
   @override
   Widget build(BuildContext context) {
-    final isWindows = isWindowsDesktop;
+    final l = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
     final currentUser = ref.watch(authProvider).currentUser;
     ref.watch(unreadTrackerProvider);
-    // Treat null user as viewer (safest default while state is loading)
     final isViewer = currentUser == null || currentUser.role.value == 'viewer';
 
-    // Try to resolve project details if missing (e.g. deep linked from notification)
     final projects =
         ref.watch(projectsProvider).asData?.value ??
         const <Map<String, dynamic>>[];
@@ -111,71 +111,88 @@ class _ProjectDashboardScreenState
     );
 
     final accentColor = AppTheme.colorFromHex(currentProject['accent_color']);
-    final mismatchProject = ref.watch(activeGeofenceMismatchProvider(widget.projectId));
-    final hideBackOnMobile = !isWindows && projects.length <= 1 && (currentUser?.role.value == 'site_manager' || isViewer);
+    final mismatchProject =
+        ref.watch(activeGeofenceMismatchProvider(widget.projectId));
+    final isWide = MediaQuery.of(context).size.width >= 640;
+    final hideBackOnMobile =
+        !isWide &&
+        projects.length <= 1 &&
+        (currentUser?.role.value == 'site_manager' || isViewer);
 
     final resolvedProjectName =
         widget.projectName ??
         (currentProject['name'] as String?) ??
-        AppLocalizations.of(context)!.activeWorkspace;
+        l.activeWorkspace;
     final resolvedProjectLocation =
         widget.projectLocation ?? (currentProject['location'] as String?);
     final progressTabIndex = isViewer ? null : 4;
     final progressUnreadCount = currentUser == null || isViewer
         ? 0
         : ref
-              .read(unreadTrackerProvider.notifier)
-              .unseenProgressItemCount(
-                userId: currentUser.id,
-                projectId: widget.projectId,
-                images: _progressImages,
-              );
+            .read(unreadTrackerProvider.notifier)
+            .unseenProgressItemCount(
+              userId: currentUser.id,
+              projectId: widget.projectId,
+              images: _progressImages,
+            );
     final effectiveProgressUnreadCount =
         progressTabIndex != null && _currentIndex == progressTabIndex
         ? 0
         : progressUnreadCount;
 
-    // Isolated Stack mapping precise structural context directly below
-    final List<Widget> pages = [
-      TasksTab(projectId: widget.projectId),
-      MaterialRequestsScreen(projectId: widget.projectId),
-      CalendarScreen(projectId: widget.projectId),
-      if (!isViewer) AttendanceScreen(projectId: widget.projectId),
+    final tabs = <_ProjectTab>[
+      _ProjectTab(
+        label: l.tasksTitle,
+        icon: Icons.assignment_outlined,
+        selectedIcon: Icons.assignment,
+        page: TasksTab(projectId: widget.projectId),
+      ),
+      _ProjectTab(
+        label: l.materialsTitle,
+        icon: Icons.inventory_2_outlined,
+        selectedIcon: Icons.inventory_2,
+        page: MaterialRequestsScreen(projectId: widget.projectId),
+      ),
+      _ProjectTab(
+        label: l.calendarTitle,
+        icon: Icons.calendar_month_outlined,
+        selectedIcon: Icons.calendar_month,
+        page: CalendarScreen(projectId: widget.projectId),
+      ),
       if (!isViewer)
-        GalleryTab(
-          projectId: widget.projectId,
-          projectName: resolvedProjectName,
-          onImagesViewed: _handleProgressImagesViewed,
+        _ProjectTab(
+          label: l.attendanceTitle,
+          icon: Icons.co_present_outlined,
+          selectedIcon: Icons.co_present,
+          page: AttendanceScreen(projectId: widget.projectId),
+        ),
+      if (!isViewer)
+        _ProjectTab(
+          label: l.progressTitle,
+          icon: Icons.photo_library_outlined,
+          selectedIcon: Icons.photo_library,
+          unreadCount: effectiveProgressUnreadCount,
+          page: GalleryTab(
+            projectId: widget.projectId,
+            projectName: resolvedProjectName,
+            onImagesViewed: _handleProgressImagesViewed,
+          ),
         ),
     ];
 
-    // Clamp the tab index so it never exceeds the available pages.
-    // This prevents a crash when the role changes mid-session and
-    // the pages list shrinks (e.g. viewer → fewer tabs).
-    if (_currentIndex >= pages.length) {
+    if (_currentIndex >= tabs.length) {
       _currentIndex = 0;
     }
 
-    return Container(
-      decoration: BoxDecoration(
-        gradient: isWindows
-            ? AppTheme.windowBackdropGradient(context)
-            : null,
-      ),
-      child: Scaffold(
-        backgroundColor: isWindows ? Colors.transparent : AppTheme.background,
+    return Scaffold(
+      backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
-        backgroundColor: isWindows
-            ? Colors.transparent
-            : AppTheme.surface,
-        titleSpacing: isWindows ? 20 : null,
         centerTitle: false,
         automaticallyImplyLeading: !hideBackOnMobile,
         leading: hideBackOnMobile
             ? null
             : IconButton(
                 icon: const Icon(Icons.arrow_back),
-                // Pops out of the specific Project Workspace entirely back to Global Projects Landing
                 onPressed: () {
                   if (context.canPop()) {
                     context.pop();
@@ -186,10 +203,7 @@ class _ProjectDashboardScreenState
               ),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(4),
-          child: Container(
-            height: 4,
-            color: accentColor,
-          ),
+          child: Container(height: 4, color: accentColor),
         ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -197,29 +211,27 @@ class _ProjectDashboardScreenState
           children: [
             Text(
               resolvedProjectName,
-              style: AppTheme.body.copyWith(
-                fontSize: isWindows ? 18 : 18,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.textPrimary,
-              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleMedium,
             ),
             if (resolvedProjectLocation != null &&
                 resolvedProjectLocation.isNotEmpty)
               Text(
                 resolvedProjectLocation,
-                style: AppTheme.label.copyWith(
-                  fontSize: 11,
-                  color: AppTheme.textSecondary,
-                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall,
               ),
           ],
         ),
         actions: [
           const SyncStatusPill(),
           const SizedBox(width: 4),
+          const NotificationsBellButton(),
           IconButton(
             icon: const Icon(Icons.settings_outlined),
-            tooltip: AppLocalizations.of(context)!.settingsTitle,
+            tooltip: l.settingsTitle,
             onPressed: () => context.push('/settings'),
           ),
         ],
@@ -229,55 +241,44 @@ class _ProjectDashboardScreenState
           if (mismatchProject != null)
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              color: const Color(0xFFFFF3CD),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppTheme.statusWarning(context).withValues(alpha: 0.12),
+                border: Border(
+                  bottom: BorderSide(color: AppTheme.outlineColor(context)),
+                ),
+              ),
               child: Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.location_on_outlined,
-                    color: Color(0xFF856404),
+                    color: AppTheme.statusWarning(context),
                     size: 20,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'You appear to be on-site at "${mismatchProject['name']}". Switch workspace?',
-                      style: const TextStyle(
-                        color: Color(0xFF856404),
-                        fontSize: 13,
+                      l.geofenceSwitchPrompt(
+                        (mismatchProject['name'] ?? l.projectLabel).toString(),
+                      ),
+                      style: theme.textTheme.bodyMedium?.copyWith(
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                   ),
                   TextButton(
-                    onPressed: () {
-                      context.go('/projects/${mismatchProject['id']}');
-                    },
-                    child: const Text(
-                      'Switch',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF856404),
-                      ),
-                    ),
+                    onPressed: () =>
+                        context.go('/projects/${mismatchProject['id']}'),
+                    child: Text(l.switchAction),
                   ),
                 ],
               ),
             ),
           Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-          if (constraints.maxWidth > 600) {
-            if (isWindows) {
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
-                child: Row(
-                  children: [
-                    AppTheme.buildGlassContainer(
-                      context,
-                      radius: 28,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: NavigationRail(
+            child: isWide
+                ? Row(
+                    children: [
+                      NavigationRail(
                         selectedIndex: _currentIndex,
                         onDestinationSelected: (idx) => _onTabChanged(
                           idx,
@@ -285,227 +286,113 @@ class _ProjectDashboardScreenState
                           userId: currentUser?.id,
                         ),
                         labelType: NavigationRailLabelType.all,
-                        useIndicator: true,
-                        indicatorColor: AppTheme.primary.withValues(
-                          alpha: 0.12,
-                        ),
-                        minWidth: 104,
-                        minExtendedWidth: 164,
-                        backgroundColor: Colors.transparent,
-                        selectedIconTheme: IconThemeData(
-                          color: AppTheme.primary,
-                        ),
-                        selectedLabelTextStyle: AppTheme.label.copyWith(
-                          color: AppTheme.primary,
+                        backgroundColor: theme.colorScheme.surface,
+                        indicatorColor: theme.colorScheme.primary
+                            .withValues(alpha: 0.12),
+                        selectedIconTheme:
+                            IconThemeData(color: theme.colorScheme.primary),
+                        selectedLabelTextStyle:
+                            theme.textTheme.labelMedium?.copyWith(
+                          color: theme.colorScheme.primary,
+                          fontWeight: FontWeight.w600,
                         ),
                         unselectedIconTheme: IconThemeData(
-                          color: AppTheme.textSecondary,
+                          color: theme.textTheme.bodySmall?.color,
                         ),
-                        unselectedLabelTextStyle: AppTheme.label.copyWith(
-                          color: AppTheme.textSecondary,
-                        ),
-                        destinations: [
-                          NavigationRailDestination(
-                            icon: const Icon(Icons.assignment),
-                            label: Text(
-                              AppLocalizations.of(context)!.tasksTitle,
-                            ),
-                          ),
-                          const NavigationRailDestination(
-                            icon: Icon(Icons.inventory_2_outlined),
-                            selectedIcon: Icon(Icons.inventory_2),
-                            label: Text('Materials'),
-                          ),
-                          NavigationRailDestination(
-                            icon: const Icon(Icons.calendar_month),
-                            label: Text(
-                              AppLocalizations.of(context)!.calendarTitle,
-                            ),
-                          ),
-                          if (!isViewer)
-                            NavigationRailDestination(
-                              icon: const Icon(Icons.co_present),
-                              label: Text(
-                                AppLocalizations.of(context)!.attendanceTitle,
+                        unselectedLabelTextStyle: theme.textTheme.labelMedium,
+                        destinations: tabs
+                            .map(
+                              (tab) => NavigationRailDestination(
+                                icon: _NavTabIcon(
+                                  icon: tab.icon,
+                                  unreadCount: tab.unreadCount,
+                                ),
+                                selectedIcon: _NavTabIcon(
+                                  icon: tab.selectedIcon,
+                                  unreadCount: tab.unreadCount,
+                                ),
+                                label: Text(tab.label),
                               ),
-                            ),
-                          if (!isViewer)
-                            NavigationRailDestination(
-                              icon: _BottomNavUnreadIcon(
-                                icon: Icons.photo_library,
-                                unreadCount: effectiveProgressUnreadCount,
-                              ),
-                              label: Text(
-                                AppLocalizations.of(context)!.progressTitle,
-                              ),
-                            ),
-                        ],
+                            )
+                            .toList(),
                       ),
-                    ),
-                    const SizedBox(width: 18),
-                    Expanded(
-                      child: AppTheme.buildGlassContainer(
-                        context,
-                        radius: 28,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(28),
-                          child: pages[_currentIndex],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }
-
-            return Row(
-              children: [
-                NavigationRail(
-                  selectedIndex: _currentIndex,
-                  onDestinationSelected: (idx) => _onTabChanged(
-                    idx,
-                    isViewer: isViewer,
-                    userId: currentUser?.id,
-                  ),
-                  labelType: NavigationRailLabelType.all,
-                  backgroundColor: AppTheme.surface,
-                  selectedIconTheme: IconThemeData(color: AppTheme.primary),
-                  selectedLabelTextStyle: AppTheme.label.copyWith(
-                    color: AppTheme.primary,
-                  ),
-                  unselectedIconTheme: IconThemeData(
-                    color: AppTheme.textSecondary,
-                  ),
-                  unselectedLabelTextStyle: AppTheme.label.copyWith(
-                    color: AppTheme.textSecondary,
-                  ),
-                  destinations: [
-                    NavigationRailDestination(
-                      icon: const Icon(Icons.assignment),
-                      label: Text(AppLocalizations.of(context)!.tasksTitle),
-                    ),
-                    const NavigationRailDestination(
-                      icon: Icon(Icons.inventory_2_outlined),
-                      selectedIcon: Icon(Icons.inventory_2),
-                      label: Text('Materials'),
-                    ),
-                    NavigationRailDestination(
-                      icon: const Icon(Icons.calendar_month),
-                      label: Text(AppLocalizations.of(context)!.calendarTitle),
-                    ),
-                    if (!isViewer)
-                      NavigationRailDestination(
-                        icon: const Icon(Icons.co_present),
-                        label: Text(
-                          AppLocalizations.of(context)!.attendanceTitle,
-                        ),
-                      ),
-                    if (!isViewer)
-                      NavigationRailDestination(
-                        icon: _BottomNavUnreadIcon(
-                          icon: Icons.photo_library,
-                          unreadCount: effectiveProgressUnreadCount,
-                        ),
-                        label: Text(
-                          AppLocalizations.of(context)!.progressTitle,
-                        ),
-                      ),
-                  ],
-                ),
-                const VerticalDivider(thickness: 1, width: 1),
-                Expanded(child: pages[_currentIndex]),
-              ],
-            );
-          }
-          return pages[_currentIndex];
-        },
+                      const VerticalDivider(thickness: 1, width: 1),
+                      Expanded(child: tabs[_currentIndex].page),
+                    ],
+                  )
+                : tabs[_currentIndex].page,
+          ),
+        ],
       ),
-    ),
-  ],
-),
-      bottomNavigationBar: MediaQuery.of(context).size.width <= 600
-          ? BottomNavigationBar(
-              currentIndex: _currentIndex,
-              onTap: (idx) => _onTabChanged(
-                idx,
-                isViewer: isViewer,
-                userId: currentUser?.id,
+      bottomNavigationBar: isWide
+          ? null
+          : Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: theme.dividerColor, width: 1),
+                ),
               ),
-              selectedItemColor: AppTheme.primary,
-              unselectedItemColor: AppTheme.textSecondary,
-              backgroundColor: AppTheme.surface,
-              type: BottomNavigationBarType.fixed,
-              items: [
-                BottomNavigationBarItem(
-                  icon: const Icon(Icons.assignment),
-                  label: AppLocalizations.of(context)!.tasksTitle,
+              child: NavigationBar(
+                selectedIndex: _currentIndex,
+                onDestinationSelected: (idx) => _onTabChanged(
+                  idx,
+                  isViewer: isViewer,
+                  userId: currentUser?.id,
                 ),
-                const BottomNavigationBarItem(
-                  icon: Icon(Icons.inventory_2_outlined),
-                  activeIcon: Icon(Icons.inventory_2),
-                  label: 'Materials',
-                ),
-                BottomNavigationBarItem(
-                  icon: const Icon(Icons.calendar_month),
-                  label: AppLocalizations.of(context)!.calendarTitle,
-                ),
-                if (!isViewer)
-                  BottomNavigationBarItem(
-                    icon: const Icon(Icons.co_present),
-                    label: AppLocalizations.of(context)!.attendanceTitle,
-                  ),
-                if (!isViewer)
-                  BottomNavigationBarItem(
-                    icon: _BottomNavUnreadIcon(
-                      icon: Icons.photo_library,
-                      unreadCount: effectiveProgressUnreadCount,
-                    ),
-                    label: AppLocalizations.of(context)!.progressTitle,
-                  ),
-              ],
-            )
-          : null,
-    ));
+                destinations: tabs
+                    .map(
+                      (tab) => NavigationDestination(
+                        icon: _NavTabIcon(
+                          icon: tab.icon,
+                          unreadCount: tab.unreadCount,
+                        ),
+                        selectedIcon: _NavTabIcon(
+                          icon: tab.selectedIcon,
+                          unreadCount: tab.unreadCount,
+                        ),
+                        label: tab.label,
+                      ),
+                    )
+                    .toList(),
+              ),
+            ),
+    );
   }
 }
 
-class _BottomNavUnreadIcon extends StatelessWidget {
+class _ProjectTab {
+  const _ProjectTab({
+    required this.label,
+    required this.icon,
+    required this.selectedIcon,
+    required this.page,
+    this.unreadCount = 0,
+  });
+
+  final String label;
+  final IconData icon;
+  final IconData selectedIcon;
+  final Widget page;
+  final int unreadCount;
+}
+
+class _NavTabIcon extends StatelessWidget {
   final IconData icon;
   final int unreadCount;
 
-  const _BottomNavUnreadIcon({required this.icon, required this.unreadCount});
+  const _NavTabIcon({required this.icon, required this.unreadCount});
 
   @override
   Widget build(BuildContext context) {
-    final visibleCount = unreadCount > 99 ? '99+' : unreadCount.toString();
+    if (unreadCount <= 0) {
+      return Icon(icon);
+    }
 
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Icon(icon),
-        if (unreadCount > 0)
-          Positioned(
-            top: -6,
-            right: -12,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: Colors.red,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              constraints: const BoxConstraints(minWidth: 20),
-              child: Text(
-                visibleCount,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
-      ],
+    final visibleCount = unreadCount > 99 ? '99+' : unreadCount.toString();
+    return Badge(
+      label: Text(visibleCount),
+      backgroundColor: AppTheme.statusDanger(context),
+      child: Icon(icon),
     );
   }
 }

@@ -1,63 +1,107 @@
 import 'package:flutter/material.dart';
-import '../services/api_client.dart';
+import '../l10n/app_localizations.dart';
 import '../theme/app_theme.dart';
 
+/// Informative indicator when a task has an incomplete prerequisite task.
 class TaskDependencyBadge extends StatelessWidget {
   final Map<String, dynamic> task;
   final List<dynamic> allTasks;
-  final VoidCallback onOverrideCompleted;
+  final VoidCallback? onOverrideCompleted;
 
   const TaskDependencyBadge({
     super.key,
     required this.task,
     required this.allTasks,
-    required this.onOverrideCompleted,
+    this.onOverrideCompleted,
   });
 
-  @override
-  Widget build(BuildContext context) {
+  /// Returns the title of an incomplete prerequisite task, or `null` if ready.
+  static String? pendingPrerequisiteTitle(
+    Map<String, dynamic> task,
+    List<dynamic> allTasks,
+  ) {
     final prereqId = task['prerequisite_task_id']?.toString();
-    if (prereqId == null || prereqId.isEmpty) {
-      return const SizedBox.shrink();
-    }
+    if (prereqId == null || prereqId.isEmpty) return null;
 
     final prereqTask = allTasks.cast<dynamic>().firstWhere(
-          (t) => (t['id'] ?? t['_id'])?.toString() == prereqId,
+          (t) => t is Map && (t['id'] ?? t['_id'])?.toString() == prereqId,
           orElse: () => null,
         );
 
-    final isPrereqCompleted = prereqTask != null && prereqTask['status'] == 'completed';
-    if (isPrereqCompleted) {
-      return const SizedBox.shrink();
-    }
+    final isPrereqDone =
+        prereqTask is Map && prereqTask['status'] == 'completed';
+    if (isPrereqDone) return null;
 
-    final prereqTitle = prereqTask != null ? (prereqTask['title'] ?? 'Predecessor Task') : 'Predecessor Task';
+    if (prereqTask is Map) {
+      final title = prereqTask['title']?.toString().trim();
+      if (title != null && title.isNotEmpty) return title;
+    }
+    return null;
+  }
+
+  /// Asks the user for confirmation when moving a task with an incomplete
+  /// prerequisite out of 'todo'. Returns `true` if allowed to proceed.
+  static Future<bool> confirmIfDependencyPending(
+    BuildContext context, {
+    required Map<String, dynamic> task,
+    required List<dynamic> allTasks,
+  }) async {
+    final prereqTitle = pendingPrerequisiteTitle(task, allTasks);
+    if (prereqTitle == null) return true;
+
+    final l = AppLocalizations.of(context)!;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l.dependencyNoticeTitle),
+        content: Text(l.dependencyNoticeBody(prereqTitle)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(l.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l.startAnywayBtn),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context)!;
+    final prereqTitle = pendingPrerequisiteTitle(task, allTasks);
+    if (prereqTitle == null) return const SizedBox.shrink();
+
+    final warnColor = AppTheme.statusWarning(context);
 
     return InkWell(
-      onTap: () => _showOverrideDialog(context, prereqTitle),
-      borderRadius: BorderRadius.circular(6),
+      onTap: () => _showInfoDialog(context, prereqTitle),
+      borderRadius: BorderRadius.circular(8),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          color: Colors.amber.shade100,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: Colors.amber.shade700, width: 1),
+          color: warnColor.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: warnColor.withValues(alpha: 0.4)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.lock_outline_rounded, size: 13, color: Colors.amber.shade900),
-            const SizedBox(width: 4),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 160),
+            Icon(Icons.schedule_rounded, size: 14, color: warnColor),
+            const SizedBox(width: 5),
+            Flexible(
               child: Text(
-                'Blocked by: $prereqTitle',
+                l.waitingOnTask(prereqTitle),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.amber.shade900,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: warnColor,
                 ),
               ),
             ),
@@ -67,85 +111,19 @@ class TaskDependencyBadge extends StatelessWidget {
     );
   }
 
-  void _showOverrideDialog(BuildContext context, String prereqTitle) {
-    final reasonController = TextEditingController();
-    bool isSubmitting = false;
-
-    showDialog(
+  void _showInfoDialog(BuildContext context, String prereqTitle) {
+    final l = AppLocalizations.of(context)!;
+    showDialog<void>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          backgroundColor: AppTheme.surface,
-          title: Row(
-            children: [
-              Icon(Icons.lock_person_rounded, color: Colors.amber.shade800, size: 22),
-              const SizedBox(width: 8),
-              const Text('Task Dependency Lock', style: TextStyle(fontSize: 16)),
-            ],
+      builder: (ctx) => AlertDialog(
+        title: Text(l.dependencyNoticeTitle),
+        content: Text(l.dependencyNoticeBody(prereqTitle)),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l.understoodBtn),
           ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'This task is locked because prerequisite task "$prereqTitle" has not been completed yet.',
-                style: const TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Provide supervisor override reason to proceed with this task concurrently:',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: reasonController,
-                maxLines: 2,
-                decoration: InputDecoration(
-                  hintText: 'e.g. Safety clearance granted, parallel dry work approved...',
-                  filled: true,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
-              onPressed: isSubmitting
-                  ? null
-                  : () async {
-                      final reason = reasonController.text.trim();
-                      if (reason.isEmpty) return;
-                      setDialogState(() => isSubmitting = true);
-                      try {
-                        await apiClient.post(
-                          '/tasks/${task['id']}/notes',
-                          data: {
-                            'content': '[SUPERVISOR OVERRIDE] Unlocked work despite prerequisite "$prereqTitle" incomplete. Reason: $reason',
-                            'needs_follow_up': false,
-                          },
-                        );
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        onOverrideCompleted();
-                      } catch (e) {
-                        setDialogState(() => isSubmitting = false);
-                        if (ctx.mounted) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(
-                            SnackBar(content: Text('Failed to submit override: $e')),
-                          );
-                        }
-                      }
-                    },
-              child: isSubmitting
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Text('Authorize Override'),
-            ),
-          ],
-        ),
+        ],
       ),
     );
   }

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../l10n/app_localizations.dart';
 import '../services/api_client.dart';
 import '../services/platform_utils.dart';
 import '../state/projects_provider.dart';
@@ -40,6 +42,9 @@ class _PinDeleteDialogState extends ConsumerState<PinDeleteDialog> {
   bool _isCheckingPinStatus = true;
   bool _hasPinSet = true;
   bool _isSubmitting = false;
+  String? _nameError;
+  String? _pinError;
+  String? _submitError;
 
   @override
   void initState() {
@@ -63,36 +68,48 @@ class _PinDeleteDialogState extends ConsumerState<PinDeleteDialog> {
           _isCheckingPinStatus = false;
         });
       }
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
-        setState(() => _isCheckingPinStatus = false);
+        setState(() {
+          _isCheckingPinStatus = false;
+          _submitError = extractErrorMessage(e);
+        });
       }
     }
   }
 
   Future<void> _submit() async {
+    final l = AppLocalizations.of(context)!;
     final typedName = _nameConfirmController.text.trim();
-    if (typedName != widget.projectName.trim()) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Typed project name does not match.')),
-      );
+    if (typedName.toLowerCase() != widget.projectName.trim().toLowerCase()) {
+      setState(() {
+        _nameError = l.projectNameMismatchError;
+        _pinError = null;
+      });
       return;
     }
 
     final pin = _pinController.text.trim();
     if (pin.length != 4 || int.tryParse(pin) == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter your 4-digit Admin PIN.')),
-      );
+      setState(() {
+        _nameError = null;
+        _pinError = l.pinMustBeFourDigits;
+      });
       return;
     }
 
-    setState(() => _isSubmitting = true);
+    setState(() {
+      _nameError = null;
+      _pinError = null;
+      _submitError = null;
+      _isSubmitting = true;
+    });
+
     try {
       await apiClient.delete(
         '/projects/${widget.projectId}',
         data: {
-          'projectName': typedName,
+          'projectName': widget.projectName.trim(),
           'pin': pin,
         },
       );
@@ -101,106 +118,115 @@ class _PinDeleteDialogState extends ConsumerState<PinDeleteDialog> {
       if (mounted) {
         Navigator.pop(context, true);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Project "${widget.projectName}" permanently deleted.')),
+          SnackBar(content: Text(l.projectDeletedSuccess)),
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Delete failed: ${extractErrorMessage(e)}')),
-        );
+        setState(() {
+          _isSubmitting = false;
+          _submitError = l.deleteProjectFailed(extractErrorMessage(e));
+        });
       }
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isCheckingPinStatus) {
-      return const AlertDialog(
-        content: SizedBox(
-          height: 100,
-          child: Center(child: CircularProgressIndicator()),
-        ),
-      );
-    }
+    final l = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final dangerColor = AppTheme.statusDanger(context);
 
     return AlertDialog(
-      backgroundColor: AppTheme.surface,
       title: Row(
         children: [
-          const Icon(Icons.warning_amber_rounded, color: AppTheme.danger, size: 28),
+          Icon(Icons.warning_amber_rounded, color: dangerColor, size: 24),
           const SizedBox(width: 10),
-          const Expanded(
-            child: Text(
-              'Permanent Project Deletion',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-          ),
+          Expanded(child: Text(l.deleteProjectTitle)),
         ],
       ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'This action is irreversible. All flats, milestones, checklists, attendance, and material records will be permanently removed.',
-              style: TextStyle(fontSize: 13, color: AppTheme.danger, height: 1.4),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Step 1: Type the exact project name "${widget.projectName}" to confirm:',
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _nameConfirmController,
-              decoration: InputDecoration(
-                hintText: widget.projectName,
-                filled: true,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
+        child: _isCheckingPinStatus
+            ? const SizedBox(
+                height: 100,
+                child: Center(child: CircularProgressIndicator()),
+              )
+            : SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l.deleteProjectPermanentNote,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: dangerColor,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _nameConfirmController,
+                      textInputAction: TextInputAction.next,
+                      decoration: InputDecoration(
+                        labelText: l.typeProjectNamePrompt(widget.projectName),
+                        hintText: widget.projectName,
+                        errorText: _nameError,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    if (!_hasPinSet) ...[
+                      Text(
+                        l.setPinInSettingsHint,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    TextField(
+                      controller: _pinController,
+                      obscureText: true,
+                      keyboardType: TextInputType.number,
+                      maxLength: 4,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _submit(),
+                      decoration: InputDecoration(
+                        labelText: l.enterAdminPinLabel,
+                        hintText: '••••',
+                        counterText: '',
+                        errorText: _pinError,
+                      ),
+                    ),
+                    if (_submitError != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        _submitError!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: dangerColor,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              _hasPinSet
-                  ? 'Step 2: Enter your 4-digit Admin PIN:'
-                  : 'Step 2: Set your 4-digit Admin PIN to secure this and future deletions:',
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _pinController,
-              obscureText: true,
-              keyboardType: TextInputType.number,
-              maxLength: 4,
-              decoration: InputDecoration(
-                hintText: '••••',
-                filled: true,
-                counterText: '',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-            ),
-          ],
-        ),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: const Text('Cancel'),
+          onPressed:
+              _isSubmitting ? null : () => Navigator.pop(context, false),
+          child: Text(l.cancel),
         ),
         FilledButton(
-          onPressed: _isSubmitting ? null : _submit,
-          style: FilledButton.styleFrom(backgroundColor: AppTheme.danger),
+          onPressed: (_isCheckingPinStatus || _isSubmitting) ? null : _submit,
+          style: FilledButton.styleFrom(backgroundColor: dangerColor),
           child: _isSubmitting
               ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
                 )
-              : const Text('Confirm Permanent Delete'),
+              : Text(l.confirmDeleteBtn),
         ),
       ],
     );

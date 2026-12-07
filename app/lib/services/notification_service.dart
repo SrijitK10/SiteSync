@@ -5,11 +5,11 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'platform_utils.dart';
 
+const String _webVapidKey =
+    'BJNt00XCDiEsjEznVjFLbqgDjwPU5m6c3MfydPidyy36FWeTPqSoUcEVSg4hIrVeIC526LPO9vOE2bYnN3jJ7AE';
 
 @pragma('vm:entry-point')
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
-  // If you're going to use other Firebase services in the background, such as Firestore,
-  // make sure you call `Firebase.initializeApp()` before using other Firebase services.
   debugPrint('Handling a background message: ${message.messageId}');
 }
 
@@ -18,12 +18,30 @@ class NotificationService {
   factory NotificationService() => _instance;
   NotificationService._internal();
 
-  final FlutterLocalNotificationsPlugin _localNotifications = FlutterLocalNotificationsPlugin();
+  final FlutterLocalNotificationsPlugin _localNotifications =
+      FlutterLocalNotificationsPlugin();
   FirebaseMessaging get _firebaseMessaging => FirebaseMessaging.instance;
-  
-  // Stream to listen for navigation routes when a notification is tapped
-  final StreamController<String> _routeController = StreamController<String>.broadcast();
+
+  final StreamController<String> _routeController =
+      StreamController<String>.broadcast();
   Stream<String> get onRoute => _routeController.stream;
+
+  final StreamController<RemoteMessage> _foregroundMessageController =
+      StreamController<RemoteMessage>.broadcast();
+  Stream<RemoteMessage> get onForegroundMessage =>
+      _foregroundMessageController.stream;
+
+  final StreamController<String> _tokenRefreshController =
+      StreamController<String>.broadcast();
+  Stream<String> get onTokenRefresh => _tokenRefreshController.stream;
+
+  String? _pendingInitialRoute;
+
+  String? consumePendingInitialRoute() {
+    final route = _pendingInitialRoute;
+    _pendingInitialRoute = null;
+    return route;
+  }
 
   Future<void> initialize() async {
     if (isWindowsDesktop) {
@@ -31,13 +49,13 @@ class NotificationService {
     }
 
     try {
-      // Background message handler isn't supported on web
       if (!kIsWeb) {
-        FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+        FirebaseMessaging.onBackgroundMessage(
+          _firebaseMessagingBackgroundHandler,
+        );
       }
 
-      // Request permissions (primarily for iOS & Web)
-      NotificationSettings settings = await _firebaseMessaging.requestPermission(
+      final settings = await _firebaseMessaging.requestPermission(
         alert: true,
         badge: true,
         sound: true,
@@ -45,19 +63,24 @@ class NotificationService {
       );
 
       if (settings.authorizationStatus == AuthorizationStatus.authorized) {
-        debugPrint('User granted permission');
+        debugPrint('User granted notification permission');
       }
 
       if (!kIsWeb) {
-        // Initialize local notifications for foreground display
-        const AndroidInitializationSettings initializationSettingsAndroid =
+        await _firebaseMessaging.setForegroundNotificationPresentationOptions(
+          alert: true,
+          badge: true,
+          sound: true,
+        );
+
+        const initializationSettingsAndroid =
             AndroidInitializationSettings('@mipmap/ic_launcher');
-        const DarwinInitializationSettings initializationSettingsIOS = DarwinInitializationSettings(
+        const initializationSettingsIOS = DarwinInitializationSettings(
           requestAlertPermission: false,
           requestBadgePermission: false,
           requestSoundPermission: false,
         );
-        const InitializationSettings initializationSettings = InitializationSettings(
+        const initializationSettings = InitializationSettings(
           android: initializationSettingsAndroid,
           iOS: initializationSettingsIOS,
         );
@@ -65,61 +88,123 @@ class NotificationService {
         await _localNotifications.initialize(
           initializationSettings,
           onDidReceiveNotificationResponse: (NotificationResponse response) {
-            if (response.payload != null) {
-              _routeController.add(response.payload!);
+            final payload = response.payload;
+            if (payload != null && payload.isNotEmpty) {
+              _routeController.add(payload);
             }
           },
         );
 
-        // Create a high importance channel for Android
-        const AndroidNotificationChannel channel = AndroidNotificationChannel(
-          'high_importance_channel', // id
-          'High Importance Notifications', // title
-          description: 'This channel is used for important notifications.', // description
-          importance: Importance.max,
-        );
+        final androidImpl = _localNotifications
+            .resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin>();
 
-        await _localNotifications
-            .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-            ?.createNotificationChannel(channel);
+        if (androidImpl != null) {
+          const channels = [
+            AndroidNotificationChannel(
+              'task_notifications',
+              'Task Assignments & Reminders',
+              description:
+                  'Notifications when tasks are assigned or reminded by admins.',
+              importance: Importance.max,
+            ),
+            AndroidNotificationChannel(
+              'critical_alerts',
+              'Critical Site Alerts',
+              description:
+                  'Urgent task blockers, stock-outs, and invoice alerts.',
+              importance: Importance.max,
+            ),
+            AndroidNotificationChannel(
+              'high_importance_channel',
+              'High Importance Notifications',
+              description:
+                  'This channel is used for important notifications.',
+              importance: Importance.max,
+            ),
+            AndroidNotificationChannel(
+              'daily_digest',
+              'Daily AI Briefing',
+              description: 'Daily portfolio summary alerts.',
+              importance: Importance.defaultImportance,
+            ),
+          ];
+
+          for (final ch in channels) {
+            await androidImpl.createNotificationChannel(ch);
+          }
+        }
       }
 
       // Foreground message listener
       FirebaseMessaging.onMessage.listen((RemoteMessage message) {
-        final notification = message.notification;
-        final android = message.notification?.android;
+        _foregroundMessageController.add(message);
 
-        if (notification != null && android != null) {
+        final notification = message.notification;
+        final isAndroid =
+            !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+        if (notification != null && isAndroid) {
+          final type = message.data['type']?.toString() ?? '';
+          final priority = message.data['priority']?.toString() ?? '';
+          final channelId =
+              (type == 'task_assigned' || type == 'task_reminder')
+                  ? 'task_notifications'
+                  : (priority == 'critical'
+                      ? 'critical_alerts'
+                      : 'high_importance_channel');
+          final channelName =
+              channelId == 'task_notifications'
+                  ? 'Task Assignments & Reminders'
+                  : (channelId == 'critical_alerts'
+                      ? 'Critical Site Alerts'
+                      : 'High Importance Notifications');
+
           _localNotifications.show(
             notification.hashCode,
             notification.title,
             notification.body,
-            const NotificationDetails(
+            NotificationDetails(
               android: AndroidNotificationDetails(
-                'high_importance_channel',
-                'High Importance Notifications',
+                channelId,
+                channelName,
                 icon: '@mipmap/ic_launcher',
+                importance: Importance.max,
+                priority: Priority.high,
               ),
-              iOS: DarwinNotificationDetails(),
+              iOS: const DarwinNotificationDetails(),
             ),
-            payload: message.data['route'], // Deep link route from backend
+            payload: message.data['route']?.toString() ?? '/my-tasks',
           );
         }
       });
 
-      // When the app is opened from a background state by tapping a notification
-      FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
-        if (message.data['route'] != null) {
-          _routeController.add(message.data['route']);
+      // Token rotation listener
+      _firebaseMessaging.onTokenRefresh.listen((newToken) {
+        if (newToken.isNotEmpty) {
+          _tokenRefreshController.add(newToken);
         }
       });
 
-      // If the app is launched from terminated state by a notification
-      final RemoteMessage? initialMessage = await FirebaseMessaging.instance.getInitialMessage();
-      if (initialMessage != null && initialMessage.data['route'] != null) {
-        // Small delay to let the app initialize before routing
-        Future.delayed(const Duration(milliseconds: 500), () {
-          _routeController.add(initialMessage.data['route']);
+      // Opened from background state
+      FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+        final route = message.data['route']?.toString();
+        if (route != null && route.isNotEmpty) {
+          _routeController.add(route);
+        }
+      });
+
+      // Launched from terminated state
+      final initialMessage =
+          await FirebaseMessaging.instance.getInitialMessage();
+      final initialRoute = initialMessage?.data['route']?.toString();
+      if (initialRoute != null && initialRoute.isNotEmpty) {
+        _pendingInitialRoute = initialRoute;
+        Future.delayed(const Duration(milliseconds: 600), () {
+          final pending = consumePendingInitialRoute();
+          if (pending != null && pending.isNotEmpty) {
+            _routeController.add(pending);
+          }
         });
       }
     } catch (e) {
@@ -132,8 +217,13 @@ class NotificationService {
       return null;
     }
 
-    return await _firebaseMessaging.getToken(
-      vapidKey: 'BJNt00XCDiEsjEznVjFLbqgDjwPU5m6c3MfydPidyy36FWeTPqSoUcEVSg4hIrVeIC526LPO9vOE2bYnN3jJ7AE',
-    );
+    try {
+      return await _firebaseMessaging.getToken(
+        vapidKey: kIsWeb ? _webVapidKey : null,
+      );
+    } catch (e) {
+      debugPrint('Failed to get FCM token: $e');
+      return null;
+    }
   }
 }

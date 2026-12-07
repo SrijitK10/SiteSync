@@ -3,299 +3,263 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import '../l10n/app_localizations.dart';
+import '../theme/app_theme.dart';
 
+/// Accessible voice recorder button supporting BOTH single-tap start/stop AND
+/// press-and-hold recording, without squeezing sibling input fields.
 class VoiceHoldToSpeakButton extends StatefulWidget {
   final Future<void> Function(String filePath) onRecordingComplete;
   final VoidCallback? onRecordingCancel;
+  final ValueChanged<bool>? onRecordingStateChanged;
   final double size;
 
   const VoiceHoldToSpeakButton({
     super.key,
     required this.onRecordingComplete,
     this.onRecordingCancel,
-    this.size = 52.0,
+    this.onRecordingStateChanged,
+    this.size = 48.0,
   });
 
   @override
-  State<VoiceHoldToSpeakButton> createState() => _VoiceHoldToSpeakButtonState();
+  State<VoiceHoldToSpeakButton> createState() =>
+      _VoiceHoldToSpeakButtonState();
 }
 
-class _VoiceHoldToSpeakButtonState extends State<VoiceHoldToSpeakButton>
-    with SingleTickerProviderStateMixin {
+class _VoiceHoldToSpeakButtonState extends State<VoiceHoldToSpeakButton> {
   late final AudioRecorder _audioRecorder;
-  StreamSubscription<Amplitude>? _amplitudeSub;
-  Timer? _timer;
-
   bool _isRecording = false;
-  int _recordDurationSeconds = 0;
-  double _currentAmplitude = 0.2; // 0.1 to 1.0
-  Offset _startPosition = Offset.zero;
   bool _isCancelled = false;
-
-  late final AnimationController _pulseController;
+  int _recordDurationSeconds = 0;
+  Timer? _timer;
+  Offset _startPosition = Offset.zero;
+  OverlayEntry? _statusOverlay;
 
   @override
   void initState() {
     super.initState();
     _audioRecorder = AudioRecorder();
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1000),
-    )..repeat(reverse: true);
   }
 
   @override
   void dispose() {
-    _amplitudeSub?.cancel();
+    _removeOverlay();
     _timer?.cancel();
     _audioRecorder.dispose();
-    _pulseController.dispose();
     super.dispose();
   }
 
+  void _removeOverlay() {
+    _statusOverlay?.remove();
+    _statusOverlay = null;
+  }
+
+  void _showStatusOverlay() {
+    _removeOverlay();
+    final overlay = Overlay.maybeOf(context);
+    if (overlay == null) return;
+
+    _statusOverlay = OverlayEntry(
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        final l = AppLocalizations.of(ctx)!;
+        final danger = AppTheme.statusDanger(ctx);
+        final m = (_recordDurationSeconds ~/ 60).toString().padLeft(2, '0');
+        final s = (_recordDurationSeconds % 60).toString().padLeft(2, '0');
+
+        return Positioned(
+          left: 16,
+          right: 16,
+          bottom: MediaQuery.viewInsetsOf(ctx).bottom + 80,
+          child: Material(
+            color: Colors.transparent,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: AppTheme.cardDecoration(
+                    ctx,
+                    color: cs.surface,
+                    borderColor: danger,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.mic_rounded, color: danger, size: 20),
+                      const SizedBox(width: 8),
+                      Text(
+                        '$m:$s',
+                        style: AppTheme.tabular(
+                          TextStyle(
+                            color: danger,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: Text(
+                          l.tapToStopRecording,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      TextButton(
+                        onPressed: () {
+                          _isCancelled = true;
+                          _stopRecording();
+                        },
+                        child: Text(l.cancel),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    overlay.insert(_statusOverlay!);
+  }
+
   Future<void> _startRecording() async {
+    final l = AppLocalizations.of(context)!;
     try {
       final hasPermission = await _audioRecorder.hasPermission();
       if (!hasPermission) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Microphone permission required for voice notes.')),
+            SnackBar(content: Text(l.micPermissionDenied)),
           );
         }
         return;
       }
 
       final tempDir = await getTemporaryDirectory();
-      final path = '${tempDir.path}/site_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
-      _isCancelled = false;
-      _recordDurationSeconds = 0;
+      final path =
+          '${tempDir.path}/site_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
 
       await _audioRecorder.start(
         const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 64000),
         path: path,
       );
 
+      if (!mounted) return;
+      setState(() {
+        _isRecording = true;
+        _isCancelled = false;
+        _recordDurationSeconds = 0;
+      });
+      widget.onRecordingStateChanged?.call(true);
+      _showStatusOverlay();
+
       _timer?.cancel();
       _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) {
-          setState(() => _recordDurationSeconds++);
-        }
+        if (!mounted || !_isRecording) return;
+        setState(() => _recordDurationSeconds++);
+        _statusOverlay?.markNeedsBuild();
       });
-
-      _amplitudeSub?.cancel();
-      _amplitudeSub = _audioRecorder
-          .onAmplitudeChanged(const Duration(milliseconds: 120))
-          .listen((amp) {
-        if (mounted) {
-          // amp.current is in dB, typically -60 to 0
-          final db = amp.current.clamp(-50.0, 0.0);
-          final norm = (db + 50.0) / 50.0; // 0.0 to 1.0
-          setState(() {
-            _currentAmplitude = (norm * 0.8 + 0.2).clamp(0.2, 1.0);
-          });
-        }
-      });
-
-      setState(() => _isRecording = true);
-    } catch (e) {
-      debugPrint('Error starting audio recorder: $e');
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isRecording = false);
+        widget.onRecordingStateChanged?.call(false);
+        _removeOverlay();
+      }
     }
   }
 
   Future<void> _stopRecording() async {
-    if (!_isRecording) return;
     _timer?.cancel();
-    _amplitudeSub?.cancel();
+    _removeOverlay();
+    if (!_isRecording) return;
 
     final path = await _audioRecorder.stop();
-    final duration = _recordDurationSeconds;
     final cancelled = _isCancelled;
+    final duration = _recordDurationSeconds;
 
-    setState(() {
-      _isRecording = false;
-      _recordDurationSeconds = 0;
-      _currentAmplitude = 0.2;
-    });
+    if (mounted) {
+      setState(() {
+        _isRecording = false;
+        _recordDurationSeconds = 0;
+      });
+      widget.onRecordingStateChanged?.call(false);
+    }
 
-    if (cancelled) {
+    if (cancelled || duration < 1) {
       if (path != null) {
-        final f = File(path);
-        if (await f.exists()) await f.delete();
+        try {
+          final f = File(path);
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
       }
       widget.onRecordingCancel?.call();
       return;
     }
 
-    if (duration < 1 && path != null) {
-      // Too short, disregard tap
-      final f = File(path);
-      if (await f.exists()) await f.delete();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Hold to speak, release when done!'),
-            duration: Duration(seconds: 2),
-          ),
-        );
-      }
-      return;
-    }
-
     if (path != null) {
-      widget.onRecordingComplete(path);
+      final f = File(path);
+      if (await f.exists() && await f.length() > 0) {
+        await widget.onRecordingComplete(path);
+      }
     }
-  }
-
-  void _cancelRecording() {
-    _isCancelled = true;
-    _stopRecording();
-  }
-
-  String _formatDuration(int seconds) {
-    final m = (seconds ~/ 60).toString().padLeft(2, '0');
-    final s = (seconds % 60).toString().padLeft(2, '0');
-    return '$m:$s';
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final l = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
+    final bg = _isRecording ? AppTheme.statusDanger(context) : cs.primary;
 
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // Live recording waveform overlay & duration when active
-        if (_isRecording)
-          Container(
-            margin: const EdgeInsets.only(right: 8),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: Colors.red.withValues(alpha: isDark ? 0.25 : 0.12),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: Colors.red.withValues(alpha: 0.4)),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: const BoxDecoration(
-                    color: Colors.red,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  _formatDuration(_recordDurationSeconds),
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.red,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                // 5-bar live waveform
-                SizedBox(
-                  height: 18,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      _buildWaveBar(0.4),
-                      _buildWaveBar(0.7),
-                      _buildWaveBar(1.0),
-                      _buildWaveBar(0.6),
-                      _buildWaveBar(0.3),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'Slide ← to cancel',
-                  style: TextStyle(
-                    fontSize: 10,
-                    color: isDark ? Colors.white60 : Colors.black54,
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-        // Hold-to-Speak Microphone Target
-        GestureDetector(
-          onLongPressStart: (details) {
-            _startPosition = details.globalPosition;
+    return Tooltip(
+      message: l.holdToSpeakHint,
+      child: GestureDetector(
+        onTap: () {
+          if (_isRecording) {
+            _stopRecording();
+          } else {
             _startRecording();
-          },
-          onLongPressMoveUpdate: (details) {
-            if (_isRecording) {
-              final diff = details.globalPosition.dx - _startPosition.dx;
-              if (diff < -80) {
-                // Slid far left -> Cancel
-                _cancelRecording();
-              }
-            }
-          },
-          onLongPressEnd: (_) => _stopRecording(),
-          onLongPressCancel: () => _cancelRecording(),
-          child: AnimatedBuilder(
-            animation: _pulseController,
-            builder: (ctx, child) {
-              final scale = _isRecording ? (1.0 + _pulseController.value * 0.12) : 1.0;
-              return Transform.scale(
-                scale: scale,
-                child: Container(
-                  width: widget.size,
-                  height: widget.size,
-                  decoration: BoxDecoration(
-                    gradient: _isRecording
-                        ? const LinearGradient(
-                            colors: [Color(0xFFE53935), Color(0xFFC62828)],
-                          )
-                        : LinearGradient(
-                            colors: [
-                              theme.colorScheme.primary,
-                              theme.colorScheme.primary.withValues(alpha: 0.85),
-                            ],
-                          ),
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: (_isRecording ? Colors.red : theme.colorScheme.primary)
-                            .withValues(alpha: 0.4),
-                        blurRadius: _isRecording ? 14 : 6,
-                        spreadRadius: _isRecording ? 2 : 0,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: Center(
-                    child: Icon(
-                      _isRecording ? Icons.mic_rounded : Icons.mic_none_rounded,
-                      color: Colors.white,
-                      size: widget.size * 0.52,
-                    ),
-                  ),
-                ),
-              );
-            },
+          }
+        },
+        onLongPressStart: (details) {
+          if (_isRecording) return;
+          _startPosition = details.globalPosition;
+          _startRecording();
+        },
+        onLongPressMoveUpdate: (details) {
+          final diff = details.globalPosition.dx - _startPosition.dx;
+          if (diff < -60 && !_isCancelled) {
+            _isCancelled = true;
+            _statusOverlay?.markNeedsBuild();
+          }
+        },
+        onLongPressEnd: (_) {
+          if (_isRecording) _stopRecording();
+        },
+        child: Material(
+          color: bg,
+          shape: const CircleBorder(),
+          child: SizedBox(
+            width: widget.size,
+            height: widget.size,
+            child: Icon(
+              _isRecording ? Icons.stop_rounded : Icons.mic_rounded,
+              color: Colors.white,
+              size: 24,
+            ),
           ),
         ),
-      ],
-    );
-  }
-
-  Widget _buildWaveBar(double heightFactor) {
-    final effectiveHeight = 16.0 * (_currentAmplitude * heightFactor).clamp(0.25, 1.0);
-    return Container(
-      width: 3,
-      height: effectiveHeight,
-      margin: const EdgeInsets.symmetric(horizontal: 1.5),
-      decoration: BoxDecoration(
-        color: Colors.red.shade400,
-        borderRadius: BorderRadius.circular(2),
       ),
     );
   }

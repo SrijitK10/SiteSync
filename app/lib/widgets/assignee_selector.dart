@@ -1,31 +1,31 @@
-// ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
-import '../services/platform_utils.dart';
+import '../l10n/app_localizations.dart';
 import '../theme/app_theme.dart';
+import 'app_text_field.dart';
 
+/// Multi-assignee selector strip with localized role labels and an adaptive
+/// searchable team picker sheet.
 class AssigneeSelector extends StatelessWidget {
   final List<dynamic> users;
   final List<String> selectedUserIds;
   final ValueChanged<List<String>> onChanged;
-  final String label;
+  final String? label;
 
   const AssigneeSelector({
     super.key,
     required this.users,
     required this.selectedUserIds,
     required this.onChanged,
-    this.label = 'Assign To User(s)',
+    this.label,
   });
 
   static const List<Color> _avatarColors = [
-    Color(0xFF2563EB), // Blue
-    Color(0xFF7C3AED), // Purple
-    Color(0xFF059669), // Green
-    Color(0xFFD97706), // Amber
-    Color(0xFFDC2626), // Red
-    Color(0xFF0891B2), // Cyan
-    Color(0xFFDB2777), // Pink
-    Color(0xFF4F46E5), // Indigo
+    Color(0xFF1E56A0),
+    Color(0xFF0E7490),
+    Color(0xFF15803D),
+    Color(0xFFB45309),
+    Color(0xFF6D28D9),
+    Color(0xFFB91C1C),
   ];
 
   static Color getUserColor(String idOrName) {
@@ -35,219 +35,164 @@ class AssigneeSelector extends StatelessWidget {
   }
 
   static String getUserId(dynamic u) {
-    if (u is Map) {
-      return (u['id'] ?? u['_id'] ?? '').toString();
-    }
+    if (u is Map) return (u['id'] ?? u['_id'] ?? '').toString();
     return '';
   }
 
-  static String getUserName(dynamic u) {
+  static String getUserName(dynamic u, [AppLocalizations? l]) {
     if (u is Map) {
       final name = (u['name'] ?? '').toString().trim();
       if (name.isNotEmpty) return name;
       final email = (u['email'] ?? '').toString().trim();
       if (email.isNotEmpty) return email;
     }
-    return 'User';
+    return l?.unknownUser ?? 'Team member';
   }
 
   static String getUserRole(dynamic u) {
-    if (u is Map) {
-      return (u['role'] ?? '').toString().trim();
-    }
+    if (u is Map) return (u['role'] ?? '').toString().trim();
     return '';
   }
 
+  static String formatRole(BuildContext context, String rawRole) {
+    final l = AppLocalizations.of(context)!;
+    switch (rawRole) {
+      case 'super_admin':
+        return l.roleSuperAdmin;
+      case 'admin':
+        return l.roleAdmin;
+      case 'site_manager':
+        return l.roleSiteManager;
+      case 'viewer':
+        return l.roleViewer;
+      default:
+        return rawRole;
+    }
+  }
+
+  /// Opens a searchable picker and returns the selected user IDs, or `null` if dismissed.
   static Future<List<String>?> showPicker(
     BuildContext context, {
     required List<dynamic> users,
     required List<String> initialSelectedIds,
-    String title = 'Assign Team Members',
+    String? title,
   }) async {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isWindows = isWindowsDesktop;
-
+    final l = AppLocalizations.of(context)!;
     final tempSelected = List<String>.from(initialSelectedIds);
     final searchController = TextEditingController();
 
-    return showModalBottomSheet<List<String>>(
+    final result = await AppTheme.showAdaptiveSheet<List<String>>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: isWindows ? Colors.transparent : (isDark ? const Color(0xFF0D1829) : Colors.white),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+      maxWidth: 520,
       builder: (sheetContext) {
         String searchQuery = '';
+        return ModalDisposeScope(
+          disposables: [searchController],
+          child: StatefulBuilder(
+            builder: (ctx, setModalState) {
+              final cs = Theme.of(ctx).colorScheme;
+              final query = searchQuery.toLowerCase().trim();
+              final filtered = users.where((u) {
+                if (query.isEmpty) return true;
+                final name = getUserName(u, l).toLowerCase();
+                final rawRole = getUserRole(u);
+                final roleDisplay = formatRole(ctx, rawRole).toLowerCase();
+                final email = (u is Map ? (u['email'] ?? '') : '')
+                    .toString()
+                    .toLowerCase();
+                return name.contains(query) ||
+                    rawRole.toLowerCase().contains(query) ||
+                    roleDisplay.contains(query) ||
+                    email.contains(query);
+              }).toList();
 
-        Widget sheetBody = StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final query = searchQuery.toLowerCase().trim();
-            final filtered = users.where((u) {
-              if (query.isEmpty) return true;
-              final name = getUserName(u).toLowerCase();
-              final role = getUserRole(u).toLowerCase();
-              final email = (u is Map ? (u['email'] ?? '') : '').toString().toLowerCase();
-              return name.contains(query) || role.contains(query) || email.contains(query);
-            }).toList();
+              final allSelected =
+                  filtered.isNotEmpty &&
+                  filtered.every((u) => tempSelected.contains(getUserId(u)));
 
-            final allFilteredSelected = filtered.isNotEmpty &&
-                filtered.every((u) => tempSelected.contains(getUserId(u)));
-
-            return SafeArea(
-              child: Container(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.of(context).size.height * 0.78,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Sheet Drag Handle
-                    Center(
-                      child: Container(
-                        margin: const EdgeInsets.only(top: 10, bottom: 6),
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: isDark ? Colors.white24 : Colors.black12,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-
-                    // Sheet Header
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                      child: Row(
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(ctx).height * 0.78,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: AppTheme.accent.withOpacity(0.15),
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(
-                              Icons.group_add_rounded,
-                              size: 20,
-                              color: AppTheme.accent,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  title,
-                                  style: const TextStyle(
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.bold,
-                                  ),
+                                  title ?? l.assignTeamTitle,
+                                  style: Theme.of(ctx).textTheme.titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.w700),
                                 ),
                                 Text(
-                                  'Select one or multiple members',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: isDark ? Colors.white60 : Colors.black54,
-                                  ),
+                                  l.selectMembersSubtitle,
+                                  style: Theme.of(ctx).textTheme.bodySmall
+                                      ?.copyWith(color: cs.onSurfaceVariant),
                                 ),
                               ],
                             ),
                           ),
                           IconButton(
-                            icon: const Icon(Icons.close, size: 20),
+                            constraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 44,
+                            ),
+                            icon: const Icon(Icons.close_rounded),
                             onPressed: () => Navigator.pop(sheetContext, null),
                           ),
                         ],
                       ),
-                    ),
-
-                    // Search Field
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-                      child: TextField(
+                      const SizedBox(height: 12),
+                      AppTextField(
+                        label: l.searchMembersHint,
+                        hint: l.searchMembersHint,
                         controller: searchController,
-                        autofocus: false,
-                        style: const TextStyle(fontSize: 14),
-                        onChanged: (val) {
-                          setModalState(() {
-                            searchQuery = val;
-                          });
-                        },
-                        decoration: InputDecoration(
-                          hintText: 'Search by name or role...',
-                          prefixIcon: const Icon(Icons.search, size: 20),
-                          suffixIcon: searchQuery.isNotEmpty
-                              ? IconButton(
-                                  icon: const Icon(Icons.clear, size: 18),
-                                  onPressed: () {
-                                    searchController.clear();
-                                    setModalState(() {
-                                      searchQuery = '';
-                                    });
-                                  },
-                                )
-                              : null,
-                          isDense: true,
-                          filled: true,
-                          fillColor: isDark
-                              ? Colors.white.withOpacity(0.06)
-                              : Colors.black.withOpacity(0.04),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: BorderSide(
-                              color: isDark ? Colors.white12 : Colors.black12,
-                            ),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: BorderSide(
-                              color: isDark ? Colors.white12 : Colors.black12,
-                            ),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: BorderSide(
-                              color: AppTheme.primary,
-                              width: 1.5,
-                            ),
-                          ),
-                        ),
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: searchQuery.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear_rounded),
+                                onPressed: () {
+                                  searchController.clear();
+                                  setModalState(() => searchQuery = '');
+                                },
+                              )
+                            : null,
+                        onChanged: (val) =>
+                            setModalState(() => searchQuery = val),
                       ),
-                    ),
-
-                    // Filter Summary & Quick Toggle Buttons
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-                      child: Row(
+                      const SizedBox(height: 8),
+                      Row(
                         children: [
                           Text(
-                            '${filtered.length} team members',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: isDark ? Colors.white60 : Colors.black54,
+                            l.teamMembersCount(filtered.length),
+                            style: AppTheme.tabular(
+                              Theme.of(ctx).textTheme.bodySmall!.copyWith(
+                                color: cs.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
                           const Spacer(),
-                          if (filtered.isNotEmpty) ...[
+                          if (filtered.isNotEmpty)
                             TextButton(
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              ),
                               onPressed: () {
                                 setModalState(() {
-                                  if (allFilteredSelected) {
-                                    for (var u in filtered) {
+                                  if (allSelected) {
+                                    for (final u in filtered) {
                                       tempSelected.remove(getUserId(u));
                                     }
                                   } else {
-                                    for (var u in filtered) {
+                                    for (final u in filtered) {
                                       final id = getUserId(u);
-                                      if (id.isNotEmpty && !tempSelected.contains(id)) {
+                                      if (id.isNotEmpty &&
+                                          !tempSelected.contains(id)) {
                                         tempSelected.add(id);
                                       }
                                     }
@@ -255,263 +200,123 @@ class AssigneeSelector extends StatelessWidget {
                                 });
                               },
                               child: Text(
-                                allFilteredSelected ? 'Deselect All' : 'Select All',
-                                style: const TextStyle(fontSize: 12),
+                                allSelected ? l.deselectAllBtn : l.selectAllBtn,
                               ),
                             ),
-                            if (tempSelected.isNotEmpty)
-                              TextButton(
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                ),
-                                onPressed: () {
-                                  setModalState(() {
-                                    tempSelected.clear();
-                                  });
-                                },
-                                child: const Text(
-                                  'Clear',
-                                  style: TextStyle(fontSize: 12, color: Colors.redAccent),
-                                ),
-                              ),
-                          ],
                         ],
                       ),
-                    ),
-
-                    const Divider(height: 1),
-
-                    // Scrollable User List
-                    Expanded(
-                      child: filtered.isEmpty
-                          ? Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(24.0),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.person_search_rounded,
-                                      size: 48,
-                                      color: isDark ? Colors.white24 : Colors.black26,
+                      const Divider(height: 1),
+                      Flexible(
+                        child: filtered.isEmpty
+                            ? Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Center(
+                                  child: Text(
+                                    l.noMembersMatch,
+                                    style: TextStyle(
+                                      color: cs.onSurfaceVariant,
                                     ),
-                                    const SizedBox(height: 12),
-                                    Text(
-                                      'No team members found',
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        color: isDark ? Colors.white70 : Colors.black87,
-                                      ),
-                                    ),
+                                  ),
+                                ),
+                              )
+                            : ListView.separated(
+                                shrinkWrap: true,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 8,
+                                ),
+                                itemCount: filtered.length,
+                                separatorBuilder: (_, _) =>
                                     const SizedBox(height: 4),
-                                    Text(
-                                      'Try a different name or role search',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: isDark ? Colors.white38 : Colors.black45,
+                                itemBuilder: (_, index) {
+                                  final u = filtered[index];
+                                  final id = getUserId(u);
+                                  final name = getUserName(u, l);
+                                  final role = formatRole(ctx, getUserRole(u));
+                                  final selected = tempSelected.contains(id);
+
+                                  return CheckboxListTile(
+                                    value: selected,
+                                    controlAffinity:
+                                        ListTileControlAffinity.trailing,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    secondary: CircleAvatar(
+                                      radius: 18,
+                                      backgroundColor: getUserColor(name),
+                                      child: Text(
+                                        name.isNotEmpty
+                                            ? name[0].toUpperCase()
+                                            : 'U',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 13,
+                                        ),
                                       ),
                                     ),
-                                  ],
-                                ),
-                              ),
-                            )
-                          : ListView.separated(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                              itemCount: filtered.length,
-                              separatorBuilder: (_, _) => Divider(
-                                height: 1,
-                                indent: 56,
-                                color: isDark ? Colors.white10 : Colors.black12,
-                              ),
-                              itemBuilder: (ctx, i) {
-                                final u = filtered[i];
-                                final uId = getUserId(u);
-                                final uName = getUserName(u);
-                                final uRole = getUserRole(u);
-                                final isSelected = tempSelected.contains(uId);
-                                final avatarColor = getUserColor(uName);
-
-                                return InkWell(
-                                  borderRadius: BorderRadius.circular(10),
-                                  onTap: () {
-                                    setModalState(() {
-                                      if (isSelected) {
-                                        tempSelected.remove(uId);
-                                      } else {
-                                        if (uId.isNotEmpty) {
-                                          tempSelected.add(uId);
-                                        }
-                                      }
-                                    });
-                                  },
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                                    child: Row(
-                                      children: [
-                                        CircleAvatar(
-                                          radius: 18,
-                                          backgroundColor: avatarColor,
-                                          child: Text(
-                                            uName.isNotEmpty ? uName[0].toUpperCase() : 'U',
-                                            style: const TextStyle(
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.bold,
-                                              color: Colors.white,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                uName,
-                                                style: TextStyle(
-                                                  fontSize: 14,
-                                                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                                                  color: isDark ? Colors.white : Colors.black87,
-                                                ),
-                                              ),
-                                              if (uRole.isNotEmpty) ...[
-                                                const SizedBox(height: 3),
-                                                Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                  decoration: BoxDecoration(
-                                                    color: isDark
-                                                        ? Colors.white.withOpacity(0.08)
-                                                        : Colors.black.withOpacity(0.05),
-                                                    borderRadius: BorderRadius.circular(4),
-                                                  ),
-                                                  child: Text(
-                                                    uRole,
-                                                    style: TextStyle(
-                                                      fontSize: 11,
-                                                      fontWeight: FontWeight.w500,
-                                                      color: isDark ? Colors.white70 : Colors.black54,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ],
-                                          ),
-                                        ),
-                                        Container(
-                                          width: 24,
-                                          height: 24,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: isSelected ? AppTheme.primary : Colors.transparent,
-                                            border: Border.all(
-                                              color: isSelected
-                                                  ? AppTheme.primary
-                                                  : (isDark ? Colors.white38 : Colors.black38),
-                                              width: 1.5,
-                                            ),
-                                          ),
-                                          child: isSelected
-                                              ? const Icon(
-                                                  Icons.check,
-                                                  size: 15,
-                                                  color: Colors.white,
-                                                )
-                                              : null,
-                                        ),
-                                      ],
+                                    title: Text(
+                                      name,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 14,
+                                      ),
                                     ),
-                                  ),
-                                );
-                              },
-                            ),
-                    ),
-
-                    // Bottom Action Bar
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                      decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF0F1B2E) : const Color(0xFFF8FAFC),
-                        border: Border(
-                          top: BorderSide(
-                            color: isDark ? Colors.white12 : Colors.black12,
-                          ),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                '${tempSelected.length} selected',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.bold,
-                                  color: tempSelected.isNotEmpty
-                                      ? AppTheme.primary
-                                      : (isDark ? Colors.white54 : Colors.black54),
-                                ),
+                                    subtitle: role.isNotEmpty
+                                        ? Text(role)
+                                        : null,
+                                    onChanged: (checked) {
+                                      if (id.isEmpty) return;
+                                      setModalState(() {
+                                        if (checked == true) {
+                                          if (!tempSelected.contains(id)) {
+                                            tempSelected.add(id);
+                                          }
+                                        } else {
+                                          tempSelected.remove(id);
+                                        }
+                                      });
+                                    },
+                                  );
+                                },
                               ),
-                              if (tempSelected.isNotEmpty)
-                                Text(
-                                  'Assigned to this task',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: isDark ? Colors.white38 : Colors.black38,
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const Spacer(),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
                           TextButton(
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(0, 48),
+                            ),
                             onPressed: () => Navigator.pop(sheetContext, null),
-                            child: const Text('Cancel'),
+                            child: Text(l.cancel),
                           ),
                           const SizedBox(width: 8),
-                          FilledButton.icon(
+                          FilledButton(
                             style: FilledButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                              minimumSize: const Size(0, 48),
                             ),
-                            icon: const Icon(Icons.check_rounded, size: 16),
-                            label: Text(
-                              tempSelected.isEmpty ? 'Done' : 'Assign (${tempSelected.length})',
-                              style: const TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                            onPressed: () {
-                              Navigator.pop(sheetContext, tempSelected);
-                            },
+                            onPressed: () =>
+                                Navigator.pop(sheetContext, tempSelected),
+                            child: Text(l.confirmBtn),
                           ),
                         ],
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         );
-
-        if (isWindows) {
-          return Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520, maxHeight: 680),
-              child: Material(
-                borderRadius: BorderRadius.circular(16),
-                color: isDark ? const Color(0xFF0D1829) : Colors.white,
-                child: sheetBody,
-              ),
-            ),
-          );
-        }
-
-        return sheetBody;
       },
     );
+
+    return result;
   }
 
-  void _openPicker(BuildContext context) async {
+  Future<void> _openPicker(BuildContext context) async {
     final result = await showPicker(
       context,
       users: users,
@@ -524,104 +329,50 @@ class AssigneeSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (users.isEmpty) return const SizedBox.shrink();
-
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    // Find the users that are currently selected
-    final selectedUsers = users.where((u) {
-      final uId = getUserId(u);
-      return selectedUserIds.contains(uId);
-    }).toList();
+    final l = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
+    final selectedUsers = users
+        .where((u) => selectedUserIds.contains(getUserId(u)))
+        .toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Header Row
-        Row(
-          children: [
-            Icon(Icons.person_add_alt_1_rounded, size: 16, color: AppTheme.accent),
-            const SizedBox(width: 6),
-            Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-            if (selectedUserIds.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: AppTheme.primary.withOpacity(0.15),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  '${selectedUserIds.length} assigned',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    color: AppTheme.primary,
-                  ),
-                ),
-              ),
-            ],
-            const Spacer(),
-            if (selectedUserIds.isNotEmpty)
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                ),
-                icon: const Icon(Icons.edit_outlined, size: 13),
-                label: const Text('Change', style: TextStyle(fontSize: 12)),
-                onPressed: () => _openPicker(context),
-              ),
-          ],
+        Text(
+          label ?? l.assignOptionalLabel,
+          style: Theme.of(
+            context,
+          ).textTheme.titleSmall?.copyWith(color: cs.onSurfaceVariant),
         ),
-        const SizedBox(height: 6),
-
-        if (selectedUserIds.isEmpty)
-          // Clean empty state trigger bar
+        const SizedBox(height: 8),
+        if (selectedUsers.isEmpty)
           InkWell(
             onTap: () => _openPicker(context),
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(12),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: isDark ? Colors.white.withOpacity(0.04) : Colors.black.withOpacity(0.03),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: isDark ? Colors.white12 : Colors.black12,
-                ),
-              ),
+              constraints: const BoxConstraints(minHeight: 52),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: AppTheme.cardDecoration(context),
               child: Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(6),
-                    decoration: BoxDecoration(
-                      color: AppTheme.accent.withOpacity(0.15),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      Icons.group_add_outlined,
-                      size: 18,
-                      color: AppTheme.accent,
-                    ),
-                  ),
+                  Icon(Icons.group_add_outlined, size: 20, color: cs.primary),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Assign team members (Optional)',
-                          style: TextStyle(
-                            fontSize: 13,
+                          l.assignOptionalLabel,
+                          style: const TextStyle(
+                            fontSize: 14,
                             fontWeight: FontWeight.w500,
-                            color: isDark ? Colors.white70 : Colors.black87,
                           ),
                         ),
                         Text(
-                          'Tap to select one or multiple assignees',
+                          l.tapToSelectMembers,
                           style: TextStyle(
-                            fontSize: 11,
-                            color: isDark ? Colors.white38 : Colors.black45,
+                            fontSize: 12,
+                            color: cs.onSurfaceVariant,
                           ),
                         ),
                       ],
@@ -630,55 +381,48 @@ class AssigneeSelector extends StatelessWidget {
                   Icon(
                     Icons.chevron_right_rounded,
                     size: 20,
-                    color: isDark ? Colors.white38 : Colors.black38,
+                    color: cs.onSurfaceVariant,
                   ),
                 ],
               ),
             ),
           )
         else
-          // Compact list of ONLY the selected assignees
           Wrap(
-            spacing: 6,
-            runSpacing: 6,
+            spacing: 8,
+            runSpacing: 8,
             children: [
               ...selectedUsers.map((u) {
                 final uId = getUserId(u);
-                final uName = getUserName(u);
-                final uRole = getUserRole(u);
+                final uName = getUserName(u, l);
+                final role = formatRole(context, getUserRole(u));
                 return InputChip(
                   avatar: CircleAvatar(
-                    radius: 10,
+                    radius: 11,
                     backgroundColor: getUserColor(uName),
                     child: Text(
                       uName.isNotEmpty ? uName[0].toUpperCase() : 'U',
                       style: const TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.bold,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
                         color: Colors.white,
                       ),
                     ),
                   ),
                   label: Text(
-                    uRole.isNotEmpty ? '$uName ($uRole)' : uName,
-                    style: const TextStyle(fontSize: 11),
+                    role.isNotEmpty ? '$uName ($role)' : uName,
+                    style: const TextStyle(fontSize: 13),
                   ),
-                  deleteIcon: const Icon(Icons.close, size: 14),
                   onDeleted: () {
-                    final updated = List<String>.from(selectedUserIds)..remove(uId);
+                    final updated = List<String>.from(selectedUserIds)
+                      ..remove(uId);
                     onChanged(updated);
                   },
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                 );
               }),
               ActionChip(
-                avatar: const Icon(Icons.add, size: 14),
-                label: const Text('Add more', style: TextStyle(fontSize: 11)),
-                visualDensity: VisualDensity.compact,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                avatar: const Icon(Icons.add_rounded, size: 18),
+                label: Text(l.addMoreBtn),
                 onPressed: () => _openPicker(context),
               ),
             ],

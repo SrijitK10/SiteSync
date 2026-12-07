@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +16,7 @@ import 'services/notification_service.dart';
 import 'services/platform_utils.dart';
 import 'theme/app_theme.dart';
 import 'state/auth_provider.dart';
+import 'state/notifications_provider.dart';
 import 'state/settings_provider.dart';
 import 'state/projects_provider.dart';
 import 'state/location_provider.dart';
@@ -22,7 +25,7 @@ import 'screens/login_screen.dart';
 import 'screens/signup_screen.dart';
 import 'screens/forgot_password_screen.dart';
 import 'screens/project_dashboard_screen.dart';
-import 'screens/user_management_screen.dart';
+import 'screens/admin_console_screen.dart';
 import 'screens/projects_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/share_to_task_screen.dart';
@@ -30,7 +33,6 @@ import 'screens/dashboard_screen.dart';
 import 'screens/main_shell_screen.dart';
 import 'screens/assistant_screen.dart';
 import 'screens/my_tasks_screen.dart';
-import 'screens/super_admin_dashboard_screen.dart';
 
 final _shellNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -133,7 +135,7 @@ final routerProvider = Provider<GoRouter>((ref) {
 
       GoRoute(
         path: '/users',
-        builder: (context, state) => const UserManagementScreen(),
+        builder: (context, state) => const AdminConsoleScreen(initialTab: 0),
         redirect: (context, state) {
           final user = ref.read(authProvider).currentUser;
           if (user == null) return '/login';
@@ -143,7 +145,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/super-admin',
-        builder: (context, state) => const SuperAdminDashboardScreen(),
+        builder: (context, state) => AdminConsoleScreen(
+          initialTab:
+              int.tryParse(state.uri.queryParameters['tab'] ?? '') ?? 0,
+        ),
         redirect: (context, state) {
           final user = ref.read(authProvider).currentUser;
           if (user == null) return '/login';
@@ -161,7 +166,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/my-tasks',
-            builder: (context, state) => const MyTasksScreen(),
+            builder: (context, state) => MyTasksScreen(
+              initialTaskId: state.uri.queryParameters['taskId'],
+              initialProjectId: state.uri.queryParameters['projectId'],
+            ),
           ),
           GoRoute(
             path: '/dashboard',
@@ -238,17 +246,18 @@ class RupayanApp extends ConsumerStatefulWidget {
 class _RupayanAppState extends ConsumerState<RupayanApp>
     with WidgetsBindingObserver {
   StreamSubscription<String>? _routeSubscription;
+  StreamSubscription<RemoteMessage>? _foregroundMsgSubscription;
   StreamSubscription<List<SharedMediaFile>>? _shareSubscription;
 
   /// Global navigator key so we can push the share-to-task picker from any context.
   static final navigatorKey = GlobalKey<NavigatorState>();
+  static final scaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
 
   Widget _buildAppShell({
     required BuildContext context,
     required Widget? child,
     required AppSettingsState settings,
   }) {
-    AppTheme.syncWithContext(context);
     final mediaQuery = MediaQuery.of(context);
     final brightness = Theme.of(context).brightness;
     final isDark = brightness == Brightness.dark;
@@ -360,13 +369,67 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
     );
   }
 
+  void _navigateNotificationRoute(String route) {
+    final trimmed = route.trim();
+    if (trimmed.isEmpty) return;
+    final router = ref.read(routerProvider);
+    final parsed = Uri.tryParse(trimmed);
+    final path = parsed?.path ?? trimmed;
+    const shellPaths = {'/projects', '/my-tasks', '/dashboard', '/assistant'};
+    if (shellPaths.contains(path)) {
+      router.go(trimmed);
+    } else {
+      router.push(trimmed);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _routeSubscription = NotificationService().onRoute.listen((route) {
-      ref.read(routerProvider).push(route);
+    _routeSubscription = NotificationService().onRoute.listen(
+      _navigateNotificationRoute,
+    );
+    _foregroundMsgSubscription =
+        NotificationService().onForegroundMessage.listen((message) {
+      if (ref.read(authProvider).isAuthenticated) {
+        ref.read(notificationsProvider.notifier).refresh();
+      }
+      final title =
+          message.notification?.title ?? message.data['title']?.toString();
+      final body =
+          message.notification?.body ?? message.data['body']?.toString();
+      final route = message.data['route']?.toString();
+      if (kIsWeb && title != null && title.isNotEmpty) {
+        scaffoldMessengerKey.currentState?.showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 6),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
+                if (body != null && body.isNotEmpty)
+                  Text(body, maxLines: 2, overflow: TextOverflow.ellipsis),
+              ],
+            ),
+            action: route != null && route.isNotEmpty
+                ? SnackBarAction(
+                    label: 'View',
+                    onPressed: () => _navigateNotificationRoute(route),
+                  )
+                : null,
+          ),
+        );
+      }
     });
+    final pendingRoute = NotificationService().consumePendingInitialRoute();
+    if (pendingRoute != null && pendingRoute.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _navigateNotificationRoute(pendingRoute);
+      });
+    }
     if (!isWindowsDesktop) {
       _initShareListener();
     }
@@ -415,6 +478,7 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _routeSubscription?.cancel();
+    _foregroundMsgSubscription?.cancel();
     _shareSubscription?.cancel();
     super.dispose();
   }
@@ -428,6 +492,7 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
       final auth = ref.read(authProvider);
       if (auth.isAuthenticated) {
         ref.read(authProvider.notifier).refreshCurrentUser();
+        ref.read(notificationsProvider.notifier).refresh();
       }
     }
   }
@@ -457,6 +522,7 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
 
     return MaterialApp.router(
       key: ValueKey('app-${settings.locale.languageCode}'),
+      scaffoldMessengerKey: scaffoldMessengerKey,
       title: 'Rupayan',
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,

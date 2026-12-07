@@ -4,17 +4,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/api_client.dart';
 
 enum AppTextScalePreset {
-  standard('Default', 1.0, 'Balanced sizing across the current layout'),
-  large('Large', 1.1, 'Slightly larger text for day-to-day readability'),
-  larger('Larger', 1.2, 'Noticeably larger text with stable spacing'),
-  extraLarge('Extra Large', 1.3, 'High readability for dense screens'),
-  maximum('Maximum', 1.4, 'Largest supported scale while preserving layout');
+  standard(1.0),
+  large(1.15),
+  extraLarge(1.3);
 
-  const AppTextScalePreset(this.label, this.scale, this.description);
+  const AppTextScalePreset(this.scale);
 
-  final String label;
   final double scale;
-  final String description;
 }
 
 @immutable
@@ -44,7 +40,8 @@ class AppSettingsState {
       themeMode: themeMode ?? this.themeMode,
       textScalePreset: textScalePreset ?? this.textScalePreset,
       locale: locale ?? this.locale,
-      notifyInstantCritical: notifyInstantCritical ?? this.notifyInstantCritical,
+      notifyInstantCritical:
+          notifyInstantCritical ?? this.notifyInstantCritical,
       notifyDailyDigest: notifyDailyDigest ?? this.notifyDailyDigest,
     );
   }
@@ -136,6 +133,8 @@ class AppSettingsNotifier extends Notifier<AppSettingsState> {
   }
 
   AppTextScalePreset _textScaleFromString(String? value) {
+    if (value == 'larger') return AppTextScalePreset.large;
+    if (value == 'maximum') return AppTextScalePreset.extraLarge;
     return AppTextScalePreset.values.firstWhere(
       (preset) => preset.name == value,
       orElse: () => AppTextScalePreset.standard,

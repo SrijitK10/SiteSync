@@ -1,6 +1,4 @@
 import 'package:flutter/material.dart';
-import '../theme/app_theme.dart';
-import '../services/platform_utils.dart';
 
 class AppTextField extends StatelessWidget {
   final String label;
@@ -9,6 +7,14 @@ class AppTextField extends StatelessWidget {
   final bool isPassword;
   final TextInputType keyboardType;
   final int maxLines;
+  final String? errorText;
+  final String? prefixText;
+  final Widget? prefixIcon;
+  final Widget? suffixIcon;
+  final int? maxLength;
+  final TextInputAction? textInputAction;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
 
   const AppTextField({
     super.key,
@@ -18,52 +24,51 @@ class AppTextField extends StatelessWidget {
     this.isPassword = false,
     this.keyboardType = TextInputType.text,
     this.maxLines = 1,
+    this.errorText,
+    this.prefixText,
+    this.prefixIcon,
+    this.suffixIcon,
+    this.maxLength,
+    this.textInputAction,
+    this.onChanged,
+    this.onSubmitted,
   });
 
   @override
   Widget build(BuildContext context) {
-    final isWindows = isWindowsDesktop;
-    final borderRadius = BorderRadius.circular(isWindows ? 18 : 8);
+    final theme = Theme.of(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           label,
-          style: AppTheme.label.copyWith(
-            fontSize: isWindows ? 11 : 12,
-            letterSpacing: isWindows ? 1.2 : 1.0,
+          style: theme.textTheme.labelMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+            color: theme.colorScheme.onSurface,
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         TextField(
           controller: controller,
           obscureText: isPassword,
           keyboardType: keyboardType,
-          maxLines: maxLines,
-          style: AppTheme.body,
+          maxLines: isPassword ? 1 : maxLines,
+          maxLength: maxLength,
+          textInputAction: textInputAction,
+          onChanged: onChanged,
+          onSubmitted: onSubmitted,
+          style: theme.textTheme.bodyMedium,
           decoration: InputDecoration(
             hintText: hint,
-            hintStyle: AppTheme.body.copyWith(color: AppTheme.textSecondary),
-            filled: true,
-            fillColor: Theme.of(
-              context,
-            ).colorScheme.surface.withValues(alpha: isWindows ? 0.92 : 1),
-            contentPadding: EdgeInsets.symmetric(
-              horizontal: isWindows ? 18 : 16,
-              vertical: isWindows ? 18 : 14,
+            errorText: errorText,
+            prefixText: prefixText,
+            prefixIcon: prefixIcon,
+            prefixStyle: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
             ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: borderRadius,
-              borderSide: BorderSide(color: Theme.of(context).dividerColor),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: borderRadius,
-              borderSide: BorderSide(
-                color: Theme.of(context).colorScheme.primary,
-                width: isWindows ? 1.6 : 2,
-              ),
-            ),
+            suffixIcon: suffixIcon,
+            counterText: maxLength != null ? '' : null,
           ),
         ),
       ],

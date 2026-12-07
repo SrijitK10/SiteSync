@@ -1,15 +1,16 @@
 import 'dart:io';
+import 'package:cloudinary_public/cloudinary_public.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../theme/app_theme.dart';
+import '../l10n/app_localizations.dart';
 import '../services/api_client.dart';
-import 'package:cloudinary_public/cloudinary_public.dart';
+import '../services/platform_utils.dart';
+import '../theme/app_theme.dart';
+import '../widgets/photo_upload_sheet.dart'
+    show cloudinaryCloudName, cloudinaryUploadPreset;
 
-const String _cloudName = 'decj8mbhf';
-const String _uploadPreset = 'rupayan';
-
-/// Full-screen picker shown when files are shared into the app.
-/// Hierarchy: Projects → Flats → Tasks → Upload
+/// Share-extension destination screen for attaching files shared from outside apps
+/// directly onto a site task.
 class ShareToTaskScreen extends ConsumerStatefulWidget {
   final List<File> sharedFiles;
 
@@ -20,341 +21,394 @@ class ShareToTaskScreen extends ConsumerStatefulWidget {
 }
 
 class _ShareToTaskScreenState extends ConsumerState<ShareToTaskScreen> {
-  // Navigation state
-  List<Map<String, dynamic>> _projects = [];
-  List<Map<String, dynamic>> _flats = [];
-  List<Map<String, dynamic>> _tasks = [];
+  List<dynamic> _projects = [];
+  List<dynamic> _flats = [];
+  List<dynamic> _tasks = [];
 
-  Map<String, dynamic>? _selectedProject;
-  Map<String, dynamic>? _selectedFlat;
-  Map<String, dynamic>? _selectedTask;
+  String? _selectedProjectId;
+  String? _selectedFlatId;
+  String? _selectedTaskId;
 
-  bool _isLoading = true;
+  bool _isLoadingProjects = true;
+  bool _isLoadingFlats = false;
+  bool _isLoadingTasks = false;
   bool _isUploading = false;
   double _uploadProgress = 0;
-
-  // 0 = projects, 1 = flats, 2 = tasks
-  int _step = 0;
+  String? _errorText;
 
   @override
   void initState() {
     super.initState();
-    _fetchProjects();
+    _loadProjects();
   }
 
-  Future<void> _fetchProjects() async {
-    setState(() => _isLoading = true);
+  Future<void> _loadProjects() async {
     try {
       final res = await apiClient.get('/projects');
-      final list = (res.data as List<dynamic>)
-          .map((p) => Map<String, dynamic>.from(p as Map))
-          .toList();
-      if (mounted) setState(() { _projects = list; _isLoading = false; });
+      if (mounted) {
+        final list = res.data is List ? res.data as List : [];
+        setState(() {
+          _projects = list;
+          _isLoadingProjects = false;
+          if (_projects.isNotEmpty) {
+            _selectedProjectId = _projects[0]['id']?.toString();
+            if (_selectedProjectId != null) {
+              _loadFlats(_selectedProjectId!);
+            }
+          }
+        });
+      }
     } catch (e) {
-      debugPrint('Error fetching projects: $e');
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _isLoadingProjects = false;
+          _errorText = extractErrorMessage(e);
+        });
+      }
     }
   }
 
-  Future<void> _fetchFlats(String projectId) async {
-    setState(() { _isLoading = true; _step = 1; });
+  Future<void> _loadFlats(String projectId) async {
+    setState(() {
+      _isLoadingFlats = true;
+      _flats = [];
+      _tasks = [];
+      _selectedFlatId = null;
+      _selectedTaskId = null;
+    });
     try {
       final res = await apiClient.get('/flats?projectId=$projectId');
-      final list = (res.data as List<dynamic>)
-          .map((f) => Map<String, dynamic>.from(f as Map))
-          .toList();
-      if (mounted) setState(() { _flats = list; _isLoading = false; });
+      if (mounted) {
+        final list = res.data is List ? res.data as List : [];
+        setState(() {
+          _flats = list;
+          _isLoadingFlats = false;
+          if (_flats.isNotEmpty) {
+            _selectedFlatId = _flats[0]['id']?.toString();
+            if (_selectedFlatId != null) {
+              _loadTasks(projectId, _selectedFlatId!);
+            }
+          }
+        });
+      }
     } catch (e) {
-      debugPrint('Error fetching flats: $e');
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _isLoadingFlats = false;
+          _errorText = extractErrorMessage(e);
+        });
+      }
     }
   }
 
-  Future<void> _fetchTasks(String projectId, String flatId) async {
-    setState(() { _isLoading = true; _step = 2; });
-    try {
-      final res = await apiClient.get('/tasks?projectId=$projectId&flatId=$flatId');
-      final list = (res.data as List<dynamic>)
-          .map((t) => Map<String, dynamic>.from(t as Map))
-          .toList();
-      if (mounted) setState(() { _tasks = list; _isLoading = false; });
-    } catch (e) {
-      debugPrint('Error fetching tasks: $e');
-      if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  Future<void> _uploadToTask(Map<String, dynamic> task) async {
+  Future<void> _loadTasks(String projectId, String flatId) async {
     setState(() {
-      _selectedTask = task;
+      _isLoadingTasks = true;
+      _tasks = [];
+      _selectedTaskId = null;
+    });
+    try {
+      final res = await apiClient.get(
+        '/tasks?projectId=$projectId&flatId=$flatId',
+      );
+      if (mounted) {
+        final list = res.data is List ? res.data as List : [];
+        setState(() {
+          _tasks = list;
+          _isLoadingTasks = false;
+          if (_tasks.isNotEmpty) {
+            _selectedTaskId = _tasks[0]['id']?.toString();
+          }
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoadingTasks = false;
+          _errorText = extractErrorMessage(e);
+        });
+      }
+    }
+  }
+
+  Future<void> _uploadAll() async {
+    final l = AppLocalizations.of(context)!;
+    if (_selectedTaskId == null) return;
+    setState(() {
       _isUploading = true;
       _uploadProgress = 0;
+      _errorText = null;
     });
 
-    final taskId = task['id']?.toString() ?? '';
-    final cloudinary = CloudinaryPublic(_cloudName, _uploadPreset, cache: false);
-
+    final cloudinary = CloudinaryPublic(
+      cloudinaryCloudName,
+      cloudinaryUploadPreset,
+      cache: false,
+    );
+    final taskId = _selectedTaskId!;
     int success = 0;
+
     for (int i = 0; i < widget.sharedFiles.length; i++) {
       try {
         final file = widget.sharedFiles[i];
-        final name = file.path.split('/').last;
+        final name = file.path.split(Platform.pathSeparator).last;
         final isImage = _isImageFile(name);
 
         final response = await cloudinary.uploadFile(
           CloudinaryFile.fromFile(
             file.path,
-            resourceType: isImage ? CloudinaryResourceType.Image : CloudinaryResourceType.Auto,
+            resourceType: isImage
+                ? CloudinaryResourceType.Image
+                : CloudinaryResourceType.Auto,
             folder: 'sitesync/tasks/$taskId',
           ),
         );
 
-        await apiClient.post('/tasks/$taskId/attachments', data: {
-          'url': response.secureUrl,
-          'displayName': name,
-          'originalName': name,
-          'fileType': isImage ? 'image' : _classifyFile(name),
-          'fileSize': file.lengthSync(),
-        });
+        await apiClient.post(
+          '/tasks/$taskId/attachments',
+          data: {
+            'url': response.secureUrl,
+            'displayName': name,
+            'originalName': name,
+            'fileType': isImage ? 'image' : _classifyFile(name),
+            'fileSize': file.lengthSync(),
+          },
+        );
 
         success++;
-        if (mounted) setState(() => _uploadProgress = (i + 1) / widget.sharedFiles.length);
+        if (mounted) {
+          setState(
+            () => _uploadProgress = (i + 1) / widget.sharedFiles.length,
+          );
+        }
       } catch (e) {
         debugPrint('Failed to upload shared file: $e');
       }
     }
 
-    if (mounted) {
-      setState(() => _isUploading = false);
+    if (!mounted) return;
+    setState(() => _isUploading = false);
+    if (success > 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$success/${widget.sharedFiles.length} files uploaded')),
+        SnackBar(content: Text(l.filesAttachedSuccess)),
       );
       Navigator.of(context).pop();
+    } else {
+      setState(() => _errorText = l.uploadFailedFile('files'));
     }
   }
 
   bool _isImageFile(String name) {
     final lower = name.toLowerCase();
-    return lower.endsWith('.jpg') || lower.endsWith('.jpeg') ||
-        lower.endsWith('.png') || lower.endsWith('.gif') ||
-        lower.endsWith('.webp') || lower.endsWith('.heic');
+    return lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.webp');
   }
 
   String _classifyFile(String name) {
     final lower = name.toLowerCase();
     if (lower.endsWith('.pdf')) return 'pdf';
-    if (_isImageFile(name)) return 'image';
+    if (_isImageFile(lower)) return 'image';
     return 'document';
-  }
-
-  void _goBack() {
-    if (_step == 2) {
-      setState(() { _step = 1; _selectedFlat = _selectedFlat; });
-    } else if (_step == 1) {
-      setState(() { _step = 0; _selectedProject = null; });
-    } else {
-      Navigator.of(context).pop();
-    }
-  }
-
-  String get _title {
-    if (_step == 2) return 'Select Task';
-    if (_step == 1) return 'Select Flat';
-    return 'Select Project';
-  }
-
-  String get _subtitle {
-    final parts = <String>[];
-    if (_selectedProject != null) parts.add(_selectedProject!['name'] ?? '');
-    if (_selectedFlat != null) parts.add('Flat ${_selectedFlat!['flat_number'] ?? ''}');
-    return parts.join(' → ');
   }
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
+
     return Scaffold(
-      backgroundColor: AppTheme.background,
-      appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: _goBack,
-        ),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(_title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            if (_subtitle.isNotEmpty)
-              Text(_subtitle, style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-          ],
-        ),
-      ),
-      body: _isUploading
-          ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircularProgressIndicator(value: _uploadProgress > 0 ? _uploadProgress : null),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Uploading ${widget.sharedFiles.length} file(s)...',
-                    style: AppTheme.body,
+      appBar: AppBar(title: Text(l.shareToTaskTitle)),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: AppTheme.cardDecoration(context),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        l.filesReadyToAttach(widget.sharedFiles.length),
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      ...widget.sharedFiles.map((f) {
+                        final name = f.path.split(Platform.pathSeparator).last;
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 3),
+                          child: Row(
+                            children: [
+                              Icon(
+                                _isImageFile(name)
+                                    ? Icons.image_outlined
+                                    : Icons.insert_drive_file_outlined,
+                                size: 18,
+                                color: cs.primary,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
                   ),
-                  const SizedBox(height: 8),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  l.shareToTaskSubtitle,
+                  style: TextStyle(color: cs.onSurfaceVariant),
+                ),
+                const SizedBox(height: 16),
+
+                if (_errorText != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: cs.errorContainer.withValues(alpha: 0.4),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      _errorText!,
+                      style: TextStyle(color: cs.error),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+
+                if (_isLoadingProjects)
+                  const Center(child: CircularProgressIndicator())
+                else if (_projects.isEmpty)
                   Text(
-                    'To: ${_selectedTask?['title'] ?? 'Task'}',
-                    style: AppTheme.body.copyWith(color: AppTheme.textSecondary),
+                    l.noProjectsAvailable,
+                    style: TextStyle(color: cs.onSurfaceVariant),
+                  )
+                else ...[
+                  DropdownButtonFormField<String?>(
+                    initialValue: _selectedProjectId,
+                    decoration: InputDecoration(
+                      labelText: l.selectProjectLabel,
+                      border: const OutlineInputBorder(),
+                    ),
+                    items: _projects
+                        .map(
+                          (p) => DropdownMenuItem<String?>(
+                            value: p['id']?.toString(),
+                            child: Text((p['name'] ?? '').toString()),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: _isUploading
+                        ? null
+                        : (val) {
+                            if (val != null && val != _selectedProjectId) {
+                              setState(() => _selectedProjectId = val);
+                              _loadFlats(val);
+                            }
+                          },
+                  ),
+                  const SizedBox(height: 14),
+                  if (_isLoadingFlats)
+                    const Center(child: CircularProgressIndicator())
+                  else if (_flats.isEmpty)
+                    Text(
+                      l.noFlatsAdded,
+                      style: TextStyle(color: cs.onSurfaceVariant),
+                    )
+                  else
+                    DropdownButtonFormField<String?>(
+                      initialValue: _selectedFlatId,
+                      decoration: InputDecoration(
+                        labelText: l.flatOrAreaLabel,
+                        border: const OutlineInputBorder(),
+                      ),
+                      items: _flats
+                          .map(
+                            (f) => DropdownMenuItem<String?>(
+                              value: f['id']?.toString(),
+                              child: Text(
+                                f['area_type'] == 'common_area'
+                                    ? (f['flat_number'] ?? l.commonAreaLabel)
+                                          .toString()
+                                    : '${l.flat} ${f['flat_number'] ?? ''}',
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: _isUploading
+                          ? null
+                          : (val) {
+                              if (val != null && _selectedProjectId != null) {
+                                setState(() => _selectedFlatId = val);
+                                _loadTasks(_selectedProjectId!, val);
+                              }
+                            },
+                    ),
+                  const SizedBox(height: 14),
+                  if (_isLoadingTasks)
+                    const Center(child: CircularProgressIndicator())
+                  else if (_tasks.isEmpty)
+                    Text(
+                      l.noTasksInProject,
+                      style: TextStyle(color: cs.onSurfaceVariant),
+                    )
+                  else
+                    DropdownButtonFormField<String?>(
+                      initialValue: _selectedTaskId,
+                      decoration: InputDecoration(
+                        labelText: l.selectTaskLabel,
+                        border: const OutlineInputBorder(),
+                      ),
+                      items: _tasks
+                          .map(
+                            (t) => DropdownMenuItem<String?>(
+                              value: t['id']?.toString(),
+                              child: Text((t['title'] ?? '').toString()),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: _isUploading
+                          ? null
+                          : (val) => setState(() => _selectedTaskId = val),
+                    ),
+                  const SizedBox(height: 22),
+                  if (_isUploading) ...[
+                    LinearProgressIndicator(
+                      value: _uploadProgress > 0 ? _uploadProgress : null,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  FilledButton.icon(
+                    style:
+                        FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+                    onPressed: (_selectedTaskId == null || _isUploading)
+                        ? null
+                        : _uploadAll,
+                    icon: const Icon(Icons.attach_file_rounded),
+                    label: Text(
+                      _isUploading ? l.uploadingLabel : l.attachFilesBtn,
+                    ),
                   ),
                 ],
-              ),
-            )
-          : _isLoading
-              ? const Center(child: CircularProgressIndicator())
-              : _buildList(),
-    );
-  }
-
-  Widget _buildList() {
-    if (_step == 0) return _buildProjectList();
-    if (_step == 1) return _buildFlatList();
-    return _buildTaskList();
-  }
-
-  Widget _buildProjectList() {
-    if (_projects.isEmpty) {
-      return const Center(child: Text('No projects found'));
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildFilePreviewBar(),
-        Expanded(
-          child: ListView.builder(
-            itemCount: _projects.length,
-            itemBuilder: (ctx, i) {
-              final p = _projects[i];
-              return ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: AppTheme.primary.withOpacity(0.1),
-                  child: Icon(Icons.business, color: AppTheme.primary),
-                ),
-                title: Text(p['name'] ?? '', style: AppTheme.body.copyWith(fontWeight: FontWeight.w600)),
-                subtitle: Text(p['location'] ?? '', style: AppTheme.body.copyWith(color: AppTheme.textSecondary, fontSize: 13)),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  _selectedProject = p;
-                  _fetchFlats(p['id'].toString());
-                },
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildFlatList() {
-    if (_flats.isEmpty) {
-      return const Center(child: Text('No flats found'));
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildFilePreviewBar(),
-        Expanded(
-          child: ListView.builder(
-            itemCount: _flats.length,
-            itemBuilder: (ctx, i) {
-              final f = _flats[i];
-              return ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: Colors.blue.withOpacity(0.1),
-                  child: const Icon(Icons.door_front_door_outlined, color: Colors.blue),
-                ),
-                title: Text('Flat ${f['flat_number'] ?? ''}', style: AppTheme.body.copyWith(fontWeight: FontWeight.w600)),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  _selectedFlat = f;
-                  _fetchTasks(_selectedProject!['id'].toString(), f['id'].toString());
-                },
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildTaskList() {
-    if (_tasks.isEmpty) {
-      return const Center(child: Text('No tasks found'));
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildFilePreviewBar(),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-          child: Text(
-            'Tap a task to upload ${widget.sharedFiles.length} file(s)',
-            style: AppTheme.body.copyWith(color: AppTheme.textSecondary, fontSize: 13),
-          ),
-        ),
-        Expanded(
-          child: ListView.builder(
-            itemCount: _tasks.length,
-            itemBuilder: (ctx, i) {
-              final t = _tasks[i];
-              final isDone = t['status'] == 'completed';
-              return ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: isDone
-                      ? Colors.green.withOpacity(0.1)
-                      : Colors.orange.withOpacity(0.1),
-                  child: Icon(
-                    isDone ? Icons.check_circle : Icons.circle_outlined,
-                    color: isDone ? Colors.green : Colors.orange,
-                  ),
-                ),
-                title: Text(
-                  t['title'] ?? 'Untitled',
-                  style: AppTheme.body.copyWith(
-                    fontWeight: FontWeight.w600,
-                    decoration: isDone ? TextDecoration.lineThrough : null,
-                  ),
-                ),
-                subtitle: Text(
-                  t['created_at'] ?? '',
-                  style: AppTheme.body.copyWith(color: AppTheme.textSecondary, fontSize: 12),
-                ),
-                trailing: const Icon(Icons.upload_file),
-                onTap: () => _uploadToTask(t),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildFilePreviewBar() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      color: AppTheme.surface,
-      child: Row(
-        children: [
-          Icon(Icons.attach_file, size: 16, color: AppTheme.textSecondary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              widget.sharedFiles.length == 1
-                  ? widget.sharedFiles.first.path.split('/').last
-                  : '${widget.sharedFiles.length} files to upload',
-              style: AppTheme.body.copyWith(fontSize: 13),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }

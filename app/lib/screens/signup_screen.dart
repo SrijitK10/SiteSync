@@ -1,14 +1,16 @@
+import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:go_router/go_router.dart';
-import '../theme/app_theme.dart';
+
+import '../l10n/app_localizations.dart';
+import '../services/phone_auth_service.dart';
+import '../services/platform_utils.dart';
+import '../state/auth_provider.dart';
 import '../widgets/app_button.dart';
 import '../widgets/app_card.dart';
+import '../widgets/app_text_field.dart';
 import '../widgets/desktop_auth_shell.dart';
-import '../state/auth_provider.dart';
-import '../services/platform_utils.dart';
-import '../services/phone_auth_service.dart';
 
 class SignupScreen extends ConsumerStatefulWidget {
   const SignupScreen({super.key});
@@ -18,7 +20,6 @@ class SignupScreen extends ConsumerStatefulWidget {
 }
 
 class _SignupScreenState extends ConsumerState<SignupScreen> {
-  // Shared
   final _nameController = TextEditingController();
   bool _isLoading = false;
 
@@ -31,20 +32,19 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
   int _resendCountdown = 0;
   bool _preferRecaptcha = false;
 
-  // Email + Password (iOS)
+  // Email + Password (iOS / macOS / Windows)
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
   bool _obscurePassword = true;
   bool _obscureConfirm = true;
 
-  // ── PHONE OTP FLOW (Android) ──────────────────────────────────
-
   void _sendOTP() async {
+    final l = AppLocalizations.of(context)!;
     final name = _nameController.text.trim();
     if (name.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter your full name')),
+        SnackBar(content: Text(l.enterNameError)),
       );
       return;
     }
@@ -52,9 +52,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     final phone = _phoneController.text.trim();
     if (phone.isEmpty || phone.length < 10) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter a valid 10-digit mobile number'),
-        ),
+        SnackBar(content: Text(l.validMobileError)),
       );
       return;
     }
@@ -69,18 +67,17 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
         verificationCompleted: (fb.PhoneAuthCredential credential) async {
           await _signInWithCredential(credential);
         },
-        verificationFailed:
-            (
-              fb.FirebaseAuthException e, {
-              required bool usedRecaptchaFallback,
-            }) {
-              if (mounted) {
-                setState(() => _isLoading = false);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(extractErrorMessage(e))),
-                );
-              }
-            },
+        verificationFailed: (
+          fb.FirebaseAuthException e, {
+          required bool usedRecaptchaFallback,
+        }) {
+          if (mounted) {
+            setState(() => _isLoading = false);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(extractErrorMessage(e))),
+            );
+          }
+        },
         codeSent: (String verificationId, int? resendToken) {
           if (mounted) {
             setState(() {
@@ -92,7 +89,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
             });
             _startResendTimer();
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('OTP sent. Please check your messages.')),
+              SnackBar(content: Text(l.otpSentNotice)),
             );
           }
         },
@@ -111,9 +108,9 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(extractErrorMessage(e))),
+        );
       }
     }
   }
@@ -128,10 +125,11 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
   }
 
   void _verifyOTP() async {
+    final l = AppLocalizations.of(context)!;
     final otp = _otpController.text.trim();
     if (otp.length != 6) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter the 6-digit OTP')),
+        SnackBar(content: Text(l.enterOTPError)),
       );
       return;
     }
@@ -147,17 +145,17 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(extractErrorMessage(e))),
+        );
       }
     }
   }
 
   Future<void> _signInWithCredential(fb.PhoneAuthCredential credential) async {
     try {
-      final userCredential = await fb.FirebaseAuth.instance
-          .signInWithCredential(credential);
+      final userCredential =
+          await fb.FirebaseAuth.instance.signInWithCredential(credential);
       final idToken = await userCredential.user?.getIdToken();
       final name = _nameController.text.trim();
 
@@ -169,43 +167,42 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(extractErrorMessage(e))),
+        );
       }
     }
   }
 
-  // ── EMAIL + PASSWORD FLOW (iOS) ───────────────────────────────
-
   void _registerWithPassword() async {
+    final l = AppLocalizations.of(context)!;
     final name = _nameController.text.trim();
     final email = _emailController.text.trim();
     final password = _passwordController.text;
     final confirm = _confirmPasswordController.text;
 
-    if (name.isEmpty || name.length < 2) {
+    if (name.length < 2) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter your full name')),
+        SnackBar(content: Text(l.enterNameError)),
       );
       return;
     }
     if (email.isEmpty || !email.contains('@')) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a valid email address')),
+        SnackBar(content: Text(l.validEmailError)),
       );
       return;
     }
     if (password.length < 6) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Password must be at least 6 characters')),
+        SnackBar(content: Text(l.passwordMinLength)),
       );
       return;
     }
     if (password != confirm) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Passwords do not match')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l.passwordsDoNotMatch)),
+      );
       return;
     }
 
@@ -218,14 +215,12 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(extractErrorMessage(e))),
+        );
       }
     }
   }
-
-  // ──────────────────────────────────────────────────────────────
 
   @override
   void dispose() {
@@ -240,89 +235,73 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context)!;
     final showPasswordAuth = usesPasswordAuth;
+    final isWide = MediaQuery.of(context).size.width >= 640;
 
-    if (isWindowsDesktop) {
+    if (isWide || isWindowsDesktop) {
       return DesktopAuthShell(
-        title: 'Set up your desktop access',
-        subtitle:
-            'Create a Windows-ready account experience with clearer input flows, stronger validation hierarchy, and less visual noise.',
-        panelTitle: 'A polished entry point for site coordination',
-        panelSubtitle:
-            'The desktop onboarding flow is tuned for larger screens, deliberate spacing, and lower-friction account setup before teams jump into work.',
-        highlights: const [
-          DesktopAuthHighlight(
-            icon: Icons.person_add_alt_1_rounded,
-            title: 'Guided setup',
-            description:
-                'Important fields are grouped and paced for desktop keyboard-and-mouse entry.',
-          ),
-          DesktopAuthHighlight(
-            icon: Icons.verified_user_outlined,
-            title: 'Safer validation',
-            description:
-                'Clear feedback and better hierarchy reduce the chance of avoidable sign-up mistakes.',
-          ),
-          DesktopAuthHighlight(
-            icon: Icons.window_rounded,
-            title: 'Desktop polish',
-            description:
-                'The account flow now feels native to the wider Windows workspace instead of a stretched phone screen.',
-          ),
-        ],
+        logoAsset: 'assets/images/rppl.png',
+        title: l.createAccount,
+        subtitle: l.createAccountSubtitle,
         form: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: _buildEmailPasswordFlow(),
+          children: showPasswordAuth
+              ? _buildEmailPasswordFlow(l)
+              : _buildPhoneOTPFlow(l),
         ),
-        footer: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Text('Already have an account? '),
-            TextButton(
-              onPressed: () => context.go('/login'),
-              child: const Text('Log In'),
-            ),
-          ],
-        ),
+        footer: showPasswordAuth
+            ? null
+            : Text(
+                l.recaptchaNotice,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
       );
     }
 
+    final theme = Theme.of(context);
+
     return Scaffold(
-      backgroundColor: AppTheme.background,
+      backgroundColor: theme.scaffoldBackgroundColor,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24.0),
+            padding: const EdgeInsets.all(20),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 450),
+              constraints: const BoxConstraints(maxWidth: 420),
               child: AppCard(
                 padding: const EdgeInsets.symmetric(
-                  vertical: 32.0,
-                  horizontal: 24.0,
+                  vertical: 28,
+                  horizontal: 22,
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Icon(Icons.person_add, size: 64, color: AppTheme.accent),
-                    const SizedBox(height: 16),
                     Text(
-                      'Create Account',
+                      l.createAccount,
                       textAlign: TextAlign.center,
-                      style: AppTheme.heading.copyWith(fontSize: 28),
+                      style: theme.textTheme.displayLarge,
                     ),
-                    const SizedBox(height: 40),
-
+                    const SizedBox(height: 6),
+                    Text(
+                      l.createAccountSubtitle,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.textTheme.bodySmall?.color,
+                      ),
+                    ),
+                    const SizedBox(height: 24),
                     if (showPasswordAuth)
-                      ..._buildEmailPasswordFlow()
-                    else
-                      ..._buildPhoneOTPFlow(),
-                    if (!showPasswordAuth) ...[
+                      ..._buildEmailPasswordFlow(l)
+                    else ...[
+                      ..._buildPhoneOTPFlow(l),
                       const SizedBox(height: 16),
                       Text(
-                        'This site is protected by reCAPTCHA and the Google Privacy Policy and Terms of Service apply.',
+                        l.recaptchaNotice,
                         textAlign: TextAlign.center,
-                        style: AppTheme.label.copyWith(fontSize: 10),
+                        style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
                       ),
                     ],
                   ],
@@ -335,250 +314,173 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     );
   }
 
-  // ── PHONE OTP UI (Android) ────────────────────────────────────
+  List<Widget> _buildPhoneOTPFlow(AppLocalizations l) {
+    final theme = Theme.of(context);
 
-  List<Widget> _buildPhoneOTPFlow() {
     if (!_otpSent) {
       return [
-        Text('FULL NAME', style: AppTheme.label),
-        const SizedBox(height: 8),
-        TextField(
+        AppTextField(
+          label: l.fullName,
+          hint: l.fullNameHint,
           controller: _nameController,
-          style: AppTheme.body,
-          decoration: InputDecoration(
-            hintText: 'John Doe',
-            filled: true,
-            fillColor: AppTheme.background,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide.none,
-            ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 14,
-            ),
-          ),
+          textInputAction: TextInputAction.next,
         ),
-        const SizedBox(height: 20),
-        Text('MOBILE NUMBER', style: AppTheme.label),
-        const SizedBox(height: 8),
-        TextField(
+        const SizedBox(height: 16),
+        AppTextField(
+          label: l.mobileNumber,
+          hint: l.mobileNumberHint,
           controller: _phoneController,
           keyboardType: TextInputType.phone,
           maxLength: 10,
-          style: AppTheme.body,
-          decoration: InputDecoration(
-            prefixText: '+91  ',
-            prefixStyle: AppTheme.body.copyWith(fontWeight: FontWeight.bold),
-            hintText: '98765 43210',
-            counterText: '',
-            filled: true,
-            fillColor: AppTheme.background,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide.none,
-            ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 14,
-            ),
-          ),
+          prefixText: '+91  ',
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => _sendOTP(),
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 20),
         AppButton(
-          text: 'Send Verification Code',
+          text: l.sendVerificationCode,
           isLoading: _isLoading,
           onPressed: _sendOTP,
-        ),
-        const SizedBox(height: 20),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Text('Already have an account? '),
-            TextButton(
-              onPressed: () => context.go('/login'),
-              child: const Text('Log In'),
-            ),
-          ],
-        ),
-      ];
-    } else {
-      return [
-        Text(
-          'OTP sent to +91 ${_phoneController.text}',
-          textAlign: TextAlign.center,
-          style: AppTheme.body.copyWith(color: AppTheme.textSecondary),
-        ),
-        const SizedBox(height: 20),
-        Text('ENTER OTP', style: AppTheme.label),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _otpController,
-          keyboardType: TextInputType.number,
-          maxLength: 6,
-          textAlign: TextAlign.center,
-          style: AppTheme.heading.copyWith(fontSize: 24, letterSpacing: 8),
-          decoration: InputDecoration(
-            counterText: '',
-            filled: true,
-            fillColor: AppTheme.background,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide.none,
-            ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 14,
-            ),
-          ),
-        ),
-        const SizedBox(height: 24),
-        AppButton(
-          text: 'Create Account',
-          isLoading: _isLoading,
-          onPressed: _verifyOTP,
         ),
         const SizedBox(height: 16),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
+            Text(l.alreadyHaveAccount, style: theme.textTheme.bodyMedium),
             TextButton(
-              onPressed: () {
-                setState(() {
-                  _otpSent = false;
-                  _otpController.clear();
-                });
-              },
-              child: const Text('Change Details'),
-            ),
-            const SizedBox(width: 16),
-            TextButton(
-              onPressed: _resendCountdown > 0 ? null : _sendOTP,
-              child: Text(
-                _resendCountdown > 0
-                    ? 'Resend in ${_resendCountdown}s'
-                    : 'Resend OTP',
-              ),
+              onPressed: () => context.go('/login'),
+              child: Text(l.logIn),
             ),
           ],
         ),
       ];
     }
+
+    return [
+      Text(
+        l.otpSentTo(_phoneController.text.trim()),
+        textAlign: TextAlign.center,
+        style: theme.textTheme.bodyMedium?.copyWith(
+          color: theme.textTheme.bodySmall?.color,
+        ),
+      ),
+      const SizedBox(height: 16),
+      Text(
+        l.enterOTP,
+        style: theme.textTheme.labelMedium?.copyWith(
+          fontWeight: FontWeight.w600,
+          color: theme.colorScheme.onSurface,
+        ),
+      ),
+      const SizedBox(height: 6),
+      TextField(
+        controller: _otpController,
+        keyboardType: TextInputType.number,
+        maxLength: 6,
+        textAlign: TextAlign.center,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _verifyOTP(),
+        style: theme.textTheme.titleLarge?.copyWith(
+          fontSize: 22,
+          letterSpacing: 8,
+        ),
+        decoration: const InputDecoration(counterText: ''),
+      ),
+      const SizedBox(height: 20),
+      AppButton(
+        text: l.createAccount,
+        isLoading: _isLoading,
+        onPressed: _verifyOTP,
+      ),
+      const SizedBox(height: 12),
+      Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 8,
+        children: [
+          TextButton(
+            onPressed: () {
+              setState(() {
+                _otpSent = false;
+                _otpController.clear();
+              });
+            },
+            child: Text(l.changeDetails),
+          ),
+          TextButton(
+            onPressed: _resendCountdown > 0 ? null : _sendOTP,
+            child: Text(
+              _resendCountdown > 0
+                  ? l.resendIn(_resendCountdown)
+                  : l.resendOTP,
+            ),
+          ),
+        ],
+      ),
+    ];
   }
 
-  // ── EMAIL + PASSWORD UI (iOS) ─────────────────────────────────
+  List<Widget> _buildEmailPasswordFlow(AppLocalizations l) {
+    final theme = Theme.of(context);
 
-  List<Widget> _buildEmailPasswordFlow() {
     return [
-      Text('FULL NAME', style: AppTheme.label),
-      const SizedBox(height: 8),
-      TextField(
+      AppTextField(
+        label: l.fullName,
+        hint: l.fullNameHint,
         controller: _nameController,
-        style: AppTheme.body,
-        decoration: InputDecoration(
-          hintText: 'John Doe',
-          filled: true,
-          fillColor: AppTheme.background,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none,
-          ),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 14,
-          ),
-        ),
+        textInputAction: TextInputAction.next,
       ),
-      const SizedBox(height: 20),
-      Text('EMAIL ADDRESS', style: AppTheme.label),
-      const SizedBox(height: 8),
-      TextField(
+      const SizedBox(height: 14),
+      AppTextField(
+        label: l.emailAddress,
+        hint: l.emailHint,
         controller: _emailController,
         keyboardType: TextInputType.emailAddress,
-        style: AppTheme.body,
-        decoration: InputDecoration(
-          hintText: 'you@example.com',
-          filled: true,
-          fillColor: AppTheme.background,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none,
-          ),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 14,
-          ),
-        ),
+        textInputAction: TextInputAction.next,
       ),
-      const SizedBox(height: 20),
-      Text('PASSWORD', style: AppTheme.label),
-      const SizedBox(height: 8),
-      TextField(
+      const SizedBox(height: 14),
+      AppTextField(
+        label: l.password,
+        hint: l.newPasswordHint,
         controller: _passwordController,
-        obscureText: _obscurePassword,
-        style: AppTheme.body,
-        decoration: InputDecoration(
-          hintText: 'Min. 6 characters',
-          filled: true,
-          fillColor: AppTheme.background,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none,
+        isPassword: _obscurePassword,
+        textInputAction: TextInputAction.next,
+        suffixIcon: IconButton(
+          icon: Icon(
+            _obscurePassword ? Icons.visibility_off : Icons.visibility,
           ),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 14,
+          onPressed: () =>
+              setState(() => _obscurePassword = !_obscurePassword),
+        ),
+      ),
+      const SizedBox(height: 14),
+      AppTextField(
+        label: l.confirmPassword,
+        hint: l.reenterPasswordHint,
+        controller: _confirmPasswordController,
+        isPassword: _obscureConfirm,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _registerWithPassword(),
+        suffixIcon: IconButton(
+          icon: Icon(
+            _obscureConfirm ? Icons.visibility_off : Icons.visibility,
           ),
-          suffixIcon: IconButton(
-            icon: Icon(
-              _obscurePassword ? Icons.visibility_off : Icons.visibility,
-            ),
-            onPressed: () =>
-                setState(() => _obscurePassword = !_obscurePassword),
-          ),
+          onPressed: () => setState(() => _obscureConfirm = !_obscureConfirm),
         ),
       ),
       const SizedBox(height: 20),
-      Text('CONFIRM PASSWORD', style: AppTheme.label),
-      const SizedBox(height: 8),
-      TextField(
-        controller: _confirmPasswordController,
-        obscureText: _obscureConfirm,
-        style: AppTheme.body,
-        decoration: InputDecoration(
-          hintText: 'Re-enter your password',
-          filled: true,
-          fillColor: AppTheme.background,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none,
-          ),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 14,
-          ),
-          suffixIcon: IconButton(
-            icon: Icon(
-              _obscureConfirm ? Icons.visibility_off : Icons.visibility,
-            ),
-            onPressed: () => setState(() => _obscureConfirm = !_obscureConfirm),
-          ),
-        ),
-      ),
-      const SizedBox(height: 24),
       AppButton(
-        text: 'Create Account',
+        text: l.createAccount,
         isLoading: _isLoading,
         onPressed: _registerWithPassword,
       ),
-      const SizedBox(height: 20),
+      const SizedBox(height: 16),
       Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Text('Already have an account? '),
+          Text(l.alreadyHaveAccount, style: theme.textTheme.bodyMedium),
           TextButton(
             onPressed: () => context.go('/login'),
-            child: const Text('Log In'),
+            child: Text(l.logIn),
           ),
         ],
       ),
