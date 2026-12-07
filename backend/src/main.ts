@@ -24,7 +24,7 @@ function isAllowedOrigin(origin: string | undefined): boolean {
   if (!isProd && ALLOWED_LOCAL_ORIGIN.test(origin)) {
     return true;
   }
-  return ALLOWED_LOCAL_ORIGIN.test(origin);
+  return false;
 }
 
 async function bootstrap() {
@@ -45,11 +45,7 @@ async function bootstrap() {
 
   app.enableCors({
     origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
-      if (isAllowedOrigin(origin)) {
-        callback(null, true);
-      } else {
-        callback(new Error('Origin not allowed by CORS'));
-      }
+      callback(null, isAllowedOrigin(origin));
     },
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'Accept-Language'],
