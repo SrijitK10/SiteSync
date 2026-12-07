@@ -49,7 +49,7 @@ class AuthNotifier extends Notifier<AuthState> {
 
   Future<void> _tryRestoreSession() async {
     final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('jwt');
+    final token = await getJwt();
 
     if (token == null) {
       state = AuthState();

@@ -501,18 +501,33 @@ export class TasksService {
 
     const previousAssigneeIds = new Set(this.collectTaskAssigneeIds(existing));
 
-    const updateFields: any = { ...updateTaskDto };
+    const safeDto: Record<string, any> =
+      userRole === 'viewer'
+        ? {
+            ...(updateTaskDto?.status !== undefined ? { status: updateTaskDto.status } : {}),
+            ...(updateTaskDto?.progress_pct !== undefined ? { progress_pct: updateTaskDto.progress_pct } : {}),
+            ...(updateTaskDto?.completed_qty !== undefined ? { completed_qty: updateTaskDto.completed_qty } : {}),
+            ...(updateTaskDto?.blocker_category !== undefined ? { blocker_category: updateTaskDto.blocker_category } : {}),
+          }
+        : { ...updateTaskDto };
 
-    if (updateTaskDto.projectId) {
-      updateFields.project_id = updateTaskDto.projectId;
+    delete safeDto.id;
+    delete safeDto._id;
+    delete safeDto.created_by;
+    delete safeDto.created_at;
+
+    const updateFields: any = { ...safeDto };
+
+    if (safeDto.projectId) {
+      updateFields.project_id = safeDto.projectId;
       delete updateFields.projectId;
     }
-    if (updateTaskDto.flatId !== undefined) {
-      updateFields.flat_id = updateTaskDto.flatId;
+    if (safeDto.flatId !== undefined) {
+      updateFields.flat_id = safeDto.flatId;
       delete updateFields.flatId;
     }
 
-    const assigneeResolution = this.resolveAssigneesFromDto(updateTaskDto);
+    const assigneeResolution = this.resolveAssigneesFromDto(safeDto);
     if (assigneeResolution.hasAssigneeUpdate) {
       updateFields.assigned_to = assigneeResolution.assignedTo;
       updateFields.assigned_user_ids = assigneeResolution.assignedUserIds;
@@ -522,55 +537,55 @@ export class TasksService {
       delete updateFields.assignedTo;
       delete updateFields.assignee;
     }
-    if (updateTaskDto.milestoneId !== undefined) {
-      updateFields.milestone_id = updateTaskDto.milestoneId;
+    if (safeDto.milestoneId !== undefined) {
+      updateFields.milestone_id = safeDto.milestoneId;
       delete updateFields.milestoneId;
     }
-    if (updateTaskDto.milestoneName !== undefined) {
-      updateFields.milestone_name = updateTaskDto.milestoneName;
+    if (safeDto.milestoneName !== undefined) {
+      updateFields.milestone_name = safeDto.milestoneName;
       delete updateFields.milestoneName;
     }
-    if (updateTaskDto.dueDate !== undefined) {
-      updateFields.due_date = updateTaskDto.dueDate ? new Date(updateTaskDto.dueDate) : null;
+    if (safeDto.dueDate !== undefined) {
+      updateFields.due_date = safeDto.dueDate ? new Date(safeDto.dueDate) : null;
       delete updateFields.dueDate;
     }
 
     // Support thumb progress slider / stepper
-    if (updateTaskDto.progress_pct !== undefined) {
-      const pct = Math.max(0, Math.min(100, Number(updateTaskDto.progress_pct)));
+    if (safeDto.progress_pct !== undefined) {
+      const pct = Math.max(0, Math.min(100, Number(safeDto.progress_pct)));
       updateFields.progress_pct = pct;
-      if (pct === 100 && updateTaskDto.status === undefined) {
+      if (pct === 100 && safeDto.status === undefined) {
         updateFields.status = TaskStatus.COMPLETED;
-      } else if (pct < 100 && existing.status === TaskStatus.COMPLETED && updateTaskDto.status === undefined) {
+      } else if (pct < 100 && existing.status === TaskStatus.COMPLETED && safeDto.status === undefined) {
         updateFields.status = TaskStatus.IN_PROGRESS;
       }
     }
-    if (updateTaskDto.target_qty !== undefined) {
-      updateFields.target_qty = Number(updateTaskDto.target_qty);
+    if (safeDto.target_qty !== undefined) {
+      updateFields.target_qty = Number(safeDto.target_qty);
     }
-    if (updateTaskDto.completed_qty !== undefined) {
-      updateFields.completed_qty = Number(updateTaskDto.completed_qty);
+    if (safeDto.completed_qty !== undefined) {
+      updateFields.completed_qty = Number(safeDto.completed_qty);
     }
-    if (updateTaskDto.unit !== undefined) {
-      updateFields.unit = updateTaskDto.unit;
+    if (safeDto.unit !== undefined) {
+      updateFields.unit = safeDto.unit;
     }
-    if (updateTaskDto.prerequisite_task_id !== undefined || updateTaskDto.prerequisiteTaskId !== undefined) {
-      updateFields.prerequisite_task_id = updateTaskDto.prerequisite_task_id ?? updateTaskDto.prerequisiteTaskId;
+    if (safeDto.prerequisite_task_id !== undefined || safeDto.prerequisiteTaskId !== undefined) {
+      updateFields.prerequisite_task_id = safeDto.prerequisite_task_id ?? safeDto.prerequisiteTaskId;
       delete updateFields.prerequisiteTaskId;
     }
-    if (updateTaskDto.blocker_category !== undefined) {
-      updateFields.blocker_category = updateTaskDto.blocker_category;
+    if (safeDto.blocker_category !== undefined) {
+      updateFields.blocker_category = safeDto.blocker_category;
     }
 
     // Natively intercept completion bounds locking the Time securely
-    if (updateFields.status === 'completed' || updateTaskDto.status === 'completed') {
+    if (updateFields.status === 'completed' || safeDto.status === 'completed') {
       updateFields.completed_at = new Date();
       if (userId) {
         updateFields.completed_by = userId;
       }
     } else if (
       (updateFields.status === 'todo' || updateFields.status === 'in_progress') ||
-      (updateTaskDto.status === 'todo' || updateTaskDto.status === 'in_progress')
+      (safeDto.status === 'todo' || safeDto.status === 'in_progress')
     ) {
       updateFields.completed_at = null;
       updateFields.completed_by = null;
@@ -587,8 +602,8 @@ export class TasksService {
 
     if (!updatedTask) throw new NotFoundException('Task not found');
 
-    if (updateTaskDto.title !== undefined || updateTaskDto.description !== undefined) {
-      this.translateTaskAndSave(id, updateTaskDto.title, updateTaskDto.description);
+    if (safeDto.title !== undefined || safeDto.description !== undefined) {
+      this.translateTaskAndSave(id, safeDto.title, safeDto.description);
     }
 
     const [populated] = await this.populateTasks([updatedTask]);
@@ -604,7 +619,7 @@ export class TasksService {
       }
     }
 
-    if (updateTaskDto.status === 'completed' && userId) {
+    if (safeDto.status === 'completed' && userId) {
       const taskTitle = populated.title || 'A task';
       let message = `${taskTitle} has been marked as completed.`;
 

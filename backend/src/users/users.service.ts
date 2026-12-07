@@ -108,6 +108,16 @@ export class UsersService {
     return toCleanObjects<User>(users);
   }
 
+  async findAssignable(): Promise<Partial<User>[]> {
+    const users = await this.userModel
+      .find()
+      .select('id name role')
+      .sort({ name: 1 })
+      .lean()
+      .exec();
+    return toCleanObjects<User>(users);
+  }
+
   async findOne(id: string): Promise<User> {
     const user = await this.userModel
       .findOne(buildIdFilter(id))
@@ -134,6 +144,7 @@ export class UsersService {
     const cleanPhone = normalizedPhone.replace(/\D/g, '');
     if (cleanPhone.length >= 10) {
       const last10 = cleanPhone.slice(-10);
+      if (!/^\d{10}$/.test(last10)) return null;
       const fuzzyMatch = await this.userModel
         .findOne({ phone: { $regex: new RegExp(last10 + '$') } })
         .lean()

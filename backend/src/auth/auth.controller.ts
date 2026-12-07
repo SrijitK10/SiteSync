@@ -2,6 +2,7 @@ import { Controller, Post, Get, Body, UnauthorizedException, BadRequestException
 import { AuthService } from './auth.service';
 import { UsersService } from '../users/users.service';
 import { AuthGuard } from '@nestjs/passport';
+import { AuthRateLimitGuard } from './auth-rate-limit.guard';
 
 @Controller('auth')
 export class AuthController {
@@ -13,6 +14,7 @@ export class AuthController {
   // ── Firebase Phone Auth (Android) ─────────────────────────────
 
   @Post('firebase-login')
+  @UseGuards(AuthRateLimitGuard)
   async firebaseLogin(@Body() body: { idToken: string; name?: string }) {
     if (!body.idToken) {
       throw new BadRequestException('Firebase ID token is required');
@@ -26,12 +28,17 @@ export class AuthController {
       throw new UnauthorizedException('No phone or email found in Firebase token');
     }
 
-    return this.authService.loginOrRegister({ phone, email }, decoded.uid, body.name);
+    return this.authService.loginOrRegister(
+      { phone, email, emailVerified: Boolean(decoded.email_verified) },
+      decoded.uid,
+      body.name,
+    );
   }
 
   // ── Email + Password Auth (iOS) ───────────────────────────────
 
   @Post('register')
+  @UseGuards(AuthRateLimitGuard)
   async register(@Body() body: { email: string; password: string; name: string }) {
     if (!body.email || !body.email.includes('@')) {
       throw new BadRequestException('Valid email is required');
@@ -51,6 +58,7 @@ export class AuthController {
   }
 
   @Post('login')
+  @UseGuards(AuthRateLimitGuard)
   async login(@Body() body: { email: string; password: string }) {
     if (!body.email || !body.password) {
       throw new BadRequestException('Email and password are required');
@@ -76,6 +84,7 @@ export class AuthController {
   }
 
   @Post('reset-password')
+  @UseGuards(AuthRateLimitGuard)
   async resetPassword(@Body() body: { firebaseIdToken: string; newPassword: string }) {
     if (!body.firebaseIdToken || !body.newPassword) {
       throw new BadRequestException('Firebase ID token and new password are required');
@@ -108,7 +117,13 @@ export class AuthController {
   // ── Initial Setup ─────────────────────────────────────────────
 
   @Post('setup')
+  @UseGuards(AuthRateLimitGuard)
   async setup(@Body() body: { phone?: string; email?: string; name?: string }) {
+    const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+    if (isProd && process.env.ALLOW_INITIAL_SETUP !== 'true') {
+      throw new UnauthorizedException('Initial setup is disabled in production.');
+    }
+
     const users = await this.usersService.findAll();
     if (users.length > 0) {
       throw new BadRequestException('Setup rejected. User database is not empty.');

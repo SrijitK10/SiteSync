@@ -1,33 +1,79 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 const _uuid = Uuid();
 String generateClientSyncId() => _uuid.v4();
 
-// In-memory JWT cache — avoids hitting SharedPreferences on every request.
+const _secureStorage = FlutterSecureStorage();
+const _kJwtKey = 'jwt';
+
+// In-memory JWT cache — avoids hitting storage on every request.
 String? _cachedJwt;
+
+Future<String?> getJwt() => _loadJwt();
 
 Future<String?> _loadJwt() async {
   if (_cachedJwt != null) return _cachedJwt;
+  if (!kIsWeb) {
+    final secureToken = await _secureStorage.read(key: _kJwtKey);
+    if (secureToken != null && secureToken.isNotEmpty) {
+      _cachedJwt = secureToken;
+      return _cachedJwt;
+    }
+    // One-time migration from legacy SharedPreferences storage
+    final prefs = await SharedPreferences.getInstance();
+    final legacyToken = prefs.getString(_kJwtKey);
+    if (legacyToken != null && legacyToken.isNotEmpty) {
+      await _secureStorage.write(key: _kJwtKey, value: legacyToken);
+      await prefs.remove(_kJwtKey);
+      _cachedJwt = legacyToken;
+      return _cachedJwt;
+    }
+    return null;
+  }
+
   final prefs = await SharedPreferences.getInstance();
-  _cachedJwt = prefs.getString('jwt');
+  _cachedJwt = prefs.getString(_kJwtKey);
   return _cachedJwt;
 }
 
 Future<void> setJwt(String? token) async {
   _cachedJwt = token;
+  if (!kIsWeb) {
+    if (token == null) {
+      await _secureStorage.delete(key: _kJwtKey);
+    } else {
+      await _secureStorage.write(key: _kJwtKey, value: token);
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kJwtKey);
+    return;
+  }
+
   final prefs = await SharedPreferences.getInstance();
   if (token == null) {
-    await prefs.remove('jwt');
+    await prefs.remove(_kJwtKey);
   } else {
-    await prefs.setString('jwt', token);
+    await prefs.setString(_kJwtKey, token);
   }
 }
 
 bool isUnauthorizedError(Object error) {
   return error is DioException && error.response?.statusCode == 401;
+}
+
+bool _isAllowedCustomBackendUrl(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null || !uri.hasScheme || uri.host.isEmpty) return false;
+  if (kReleaseMode) {
+    return uri.scheme == 'https';
+  }
+  return uri.scheme == 'https' ||
+      (uri.scheme == 'http' &&
+          (uri.host == 'localhost' || uri.host == '127.0.0.1'));
 }
 
 String get _resolvedBaseUrl {
@@ -54,8 +100,10 @@ final Dio apiClient =
             if (options.baseUrl.isEmpty) {
               final prefs = await SharedPreferences.getInstance();
               final customUrl = prefs.getString('custom_backend_url');
-              options.baseUrl = (customUrl != null && customUrl.isNotEmpty)
-                  ? customUrl
+              options.baseUrl = (customUrl != null &&
+                      customUrl.isNotEmpty &&
+                      _isAllowedCustomBackendUrl(customUrl))
+                  ? customUrl.trim()
                   : _resolvedBaseUrl;
             }
             final token = await _loadJwt();

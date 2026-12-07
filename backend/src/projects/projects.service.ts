@@ -129,17 +129,64 @@ export class ProjectsService {
     return toCleanObjects<Project>(projects);
   }
 
-  async findOne(id: string): Promise<Project> {
-    const project = await this.projectsRepository.findOne(buildIdFilter(id)).lean().exec();
-    if (!project) throw new NotFoundException('Project not found');
-    return toCleanObject<Project>(project);
+  async assertProjectAccess(projectId: string, userId?: string, role?: string): Promise<void> {
+    if (!userId || role === 'super_admin' || role === 'admin') {
+      return;
+    }
+    const userFilter = buildIdFilter(userId);
+    const userIdConditions: any[] = [{ user_id: userId }];
+    if (userFilter.$or && userFilter.$or[1]?._id) {
+      userIdConditions.push({ user_id: userFilter.$or[1]._id.toString() });
+    }
+    const membership = await this.membersRepository
+      .findOne({ project_id: projectId, $or: userIdConditions })
+      .lean()
+      .exec();
+    if (!membership) {
+      throw new ForbiddenException('You do not have access to this project');
+    }
   }
 
-  async update(id: string, updateProjectDto: any): Promise<Project> {
+  async findOne(id: string, userId?: string, role?: string): Promise<Project> {
+    const project = await this.projectsRepository.findOne(buildIdFilter(id)).lean().exec();
+    if (!project) throw new NotFoundException('Project not found');
+    const clean = toCleanObject<Project>(project);
+    await this.assertProjectAccess(clean.id || id, userId, role);
+    return clean;
+  }
+
+  async update(
+    id: string,
+    updateProjectDto: any,
+    userId?: string,
+    role?: string,
+  ): Promise<Project> {
+    const existing = await this.findOne(id, userId, role);
+    const allowed: Record<string, any> = {};
+    const whitelist = [
+      'name',
+      'location',
+      'description',
+      'status',
+      'daily_media_limit',
+      'budget',
+      'start_date',
+      'end_date',
+      'client_name',
+      'site_lat',
+      'site_lng',
+      'geofence_radius_m',
+    ];
+    for (const key of whitelist) {
+      if (updateProjectDto?.[key] !== undefined) {
+        allowed[key] = updateProjectDto[key];
+      }
+    }
+
     const project = await this.projectsRepository
       .findOneAndUpdate(
-        buildIdFilter(id),
-        { $set: updateProjectDto },
+        buildIdFilter(existing.id || id),
+        { $set: allowed },
         { returnDocument: 'after' },
       )
       .lean()
@@ -650,6 +697,7 @@ export class ProjectsService {
     userRole?: string,
     meta?: any,
   ) {
+    await this.assertProjectAccess(projectId, userId, userRole);
     const clientSyncId = meta?.client_sync_id || meta?.clientSyncId;
     if (clientSyncId) {
       const existing = await this.imagesRepository.findOne({ client_sync_id: clientSyncId }).exec();
@@ -716,6 +764,22 @@ export class ProjectsService {
 
   // ── Agent 3: Async Visual Progress & Quality Tagger ──
 
+  private isAllowedExternalImageUrl(rawUrl: string): boolean {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      return (
+        host === 'res.cloudinary.com' ||
+        host.endsWith('.cloudinary.com') ||
+        host === 'storage.googleapis.com' ||
+        host === 'firebasestorage.googleapis.com'
+      );
+    } catch {
+      return false;
+    }
+  }
+
   async tagProjectImageVisualProgress(imageId: string, imageUrl: string): Promise<void> {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey || !imageUrl) return;
@@ -729,13 +793,18 @@ export class ProjectsService {
         base64Data = parts[1];
         const match = parts[0].match(/data:(.*?);base64/);
         if (match) mimeType = match[1];
-      } else if (imageUrl.startsWith('http')) {
+      } else if (this.isAllowedExternalImageUrl(imageUrl)) {
         const resp = await fetch(imageUrl);
         if (resp.ok) {
-          const arrayBuf = await resp.arrayBuffer();
-          base64Data = Buffer.from(arrayBuf).toString('base64');
-          const cType = resp.headers.get('content-type');
-          if (cType) mimeType = cType;
+          const cType = resp.headers.get('content-type') || '';
+          const contentLen = Number(resp.headers.get('content-length') || 0);
+          if (cType.startsWith('image/') && contentLen <= 10 * 1024 * 1024) {
+            const arrayBuf = await resp.arrayBuffer();
+            if (arrayBuf.byteLength <= 10 * 1024 * 1024) {
+              base64Data = Buffer.from(arrayBuf).toString('base64');
+              mimeType = cType;
+            }
+          }
         }
       }
 
@@ -802,7 +871,8 @@ Return STRICTLY valid JSON:
     }
   }
 
-  async getImages(projectId: string): Promise<ProjectImage[]> {
+  async getImages(projectId: string, userId?: string, role?: string): Promise<ProjectImage[]> {
+    await this.assertProjectAccess(projectId, userId, role);
     const images = await this.imagesRepository
       .find({ project_id: projectId })
       .sort({ date: -1 })

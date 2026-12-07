@@ -48,14 +48,19 @@ export class ProjectsController {
 
   @Get(':id')
   @Roles('admin', 'super_admin', 'site_manager', 'viewer')
-  findOne(@Param('id') id: string) {
-    return this.projectsService.findOne(id);
+  findOne(@Param('id') id: string, @Request() req: any) {
+    return this.projectsService.findOne(id, req.user?.userId || req.user?.id, req.user?.role);
   }
 
   @Patch(':id')
   @Roles('admin', 'super_admin', 'site_manager')
-  update(@Param('id') id: string, @Body() updateProjectDto: any) {
-    return this.projectsService.update(id, updateProjectDto);
+  update(@Param('id') id: string, @Body() updateProjectDto: any, @Request() req: any) {
+    return this.projectsService.update(
+      id,
+      updateProjectDto,
+      req.user?.userId || req.user?.id,
+      req.user?.role,
+    );
   }
 
   @Patch(':id/archive')
@@ -71,15 +76,12 @@ export class ProjectsController {
     @Body() body: { projectName?: string; pin?: string },
     @Request() req: any,
   ) {
-    if (body && (body.projectName || body.pin)) {
-      return this.projectsService.removeWithPin(
-        id,
-        req.user.userId || req.user.id,
-        body.projectName,
-        body.pin,
-      );
-    }
-    return this.projectsService.remove(id);
+    return this.projectsService.removeWithPin(
+      id,
+      req.user.userId || req.user.id,
+      body?.projectName,
+      body?.pin,
+    );
   }
 
   // ── Member Management ──────────────────────────────────────────
@@ -137,7 +139,7 @@ export class ProjectsController {
 
   @Get(':id/images')
   @Roles('super_admin', 'admin', 'site_manager')
-  getImages(@Param('id') id: string) {
-    return this.projectsService.getImages(id);
+  getImages(@Param('id') id: string, @Request() req: any) {
+    return this.projectsService.getImages(id, req.user?.userId || req.user?.id, req.user?.role);
   }
 }

@@ -26,6 +26,7 @@ export class AssistantController {
    * Send a text message to the AI Assistant
    */
   @Post('message')
+  @Roles('admin', 'super_admin', 'site_manager', 'viewer')
   async sendMessage(@Body() body: { text: string }, @Request() req: any) {
     const user = {
       id: req.user?.id || req.user?.userId || req.user?.sub,
@@ -39,6 +40,7 @@ export class AssistantController {
    * Send a voice recording (.m4a/.aac/.wav) to the AI Assistant
    */
   @Post('voice')
+  @Roles('admin', 'super_admin', 'site_manager', 'viewer')
   @UseInterceptors(FileInterceptor('audio', { limits: { fileSize: 25 * 1024 * 1024 } }))
   async sendVoice(@UploadedFile() file: any, @Request() req: any) {
     if (!file || !file.buffer) {
@@ -56,10 +58,12 @@ export class AssistantController {
    * One-tap confirmation to commit the parsed task/attendance to DB
    */
   @Post('execute/:id')
+  @Roles('admin', 'super_admin', 'site_manager', 'viewer')
   async executeAction(@Param('id') id: string, @Request() req: any) {
     const user = {
       id: req.user?.id || req.user?.userId || req.user?.sub,
       name: req.user?.name,
+      role: req.user?.role,
     };
     return this.assistantService.executeMessage(id, user);
   }
@@ -68,8 +72,13 @@ export class AssistantController {
    * Cancel an action
    */
   @Post('cancel/:id')
-  async cancelAction(@Param('id') id: string) {
-    return this.assistantService.cancelMessage(id);
+  @Roles('admin', 'super_admin', 'site_manager', 'viewer')
+  async cancelAction(@Param('id') id: string, @Request() req: any) {
+    const user = {
+      id: req.user?.id || req.user?.userId || req.user?.sub,
+      role: req.user?.role,
+    };
+    return this.assistantService.cancelMessage(id, user);
   }
 
   /**
@@ -128,6 +137,7 @@ export class AssistantController {
    * Get conversational chat history for currently logged-in user
    */
   @Get('messages/my')
+  @Roles('admin', 'super_admin', 'site_manager', 'viewer')
   async getMyMessages(@Request() req: any) {
     const userId = req.user?.id || req.user?.userId || req.user?.sub;
     return this.assistantService.getUserMessages(userId);

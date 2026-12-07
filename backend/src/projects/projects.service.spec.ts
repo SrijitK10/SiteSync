@@ -213,6 +213,14 @@ describe('ProjectsService', () => {
   });
 
   describe('addImage & daily_media_limit', () => {
+    beforeEach(() => {
+      mockMembersRepo.findOne.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({ project_id: 'proj-1', user_id: 'user-1' }),
+        }),
+      });
+    });
+
     it('should return existing image when client_sync_id already exists', async () => {
       mockImagesRepo.findOne.mockReturnValue({
         exec: jest.fn().mockResolvedValue({

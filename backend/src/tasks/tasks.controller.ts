@@ -224,14 +224,24 @@ export class TasksController {
     const attachment = await this.tasksService.getAttachmentFile(attachmentId);
     const fileName = attachment.original_name || attachment.display_name || 'file';
 
+    const mime = (attachment.mime_type || 'application/octet-stream').toLowerCase();
+    const safeInlineMime =
+      mime === 'application/pdf' ||
+      mime === 'image/jpeg' ||
+      mime === 'image/png' ||
+      mime === 'image/webp' ||
+      mime === 'image/gif' ||
+      mime.startsWith('audio/') ||
+      mime.startsWith('video/');
+    const disposition = safeInlineMime ? 'inline' : 'attachment';
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'");
     res.setHeader(
       'Content-Disposition',
-      `inline; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+      `${disposition}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
     );
-    res.setHeader(
-      'Content-Type',
-      attachment.mime_type || 'application/octet-stream',
-    );
+    res.setHeader('Content-Type', mime);
     if (attachment.file_size) {
       res.setHeader('Content-Length', String(attachment.file_size));
     }

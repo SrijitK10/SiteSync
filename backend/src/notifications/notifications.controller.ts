@@ -99,6 +99,7 @@ export class NotificationsController {
   // ── Daily Digest ──
 
   @Get('daily-digest/latest')
+  @Roles('admin', 'super_admin', 'site_manager')
   async getLatestDailyDigest() {
     return this.dailyDigestService.getLatestDigest();
   }

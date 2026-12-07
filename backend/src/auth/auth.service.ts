@@ -29,7 +29,11 @@ export class AuthService {
     }
   }
 
-  async loginOrRegister(identifier: { phone?: string; email?: string }, firebaseUid: string, name?: string) {
+  async loginOrRegister(
+    identifier: { phone?: string; email?: string; emailVerified?: boolean },
+    firebaseUid: string,
+    name?: string,
+  ) {
     // Normalize phone before any lookups or comparisons
     const normalizedPhone = identifier.phone
       ? this.usersService.normalizePhone(identifier.phone)
@@ -41,7 +45,7 @@ export class AuthService {
     if (!user && normalizedPhone) {
       user = await this.usersService.findByPhone(normalizedPhone);
     }
-    if (!user && identifier.email) {
+    if (!user && identifier.email && identifier.emailVerified) {
       user = await this.usersService.findByEmail(identifier.email);
     }
 
@@ -100,16 +104,7 @@ export class AuthService {
     const existing = await this.usersService.findByEmail(email);
 
     if (existing) {
-      // Check if already has a password set (true duplicate)
-      const withPw = await this.usersService.findByEmailWithPassword(email);
-      if (withPw?.password_hash) {
-        throw new ConflictException('Email already registered');
-      }
-      // Pre-created user without password — let them claim the account
-      const hash = await bcrypt.hash(password, 10);
-      await this.usersService.update(existing.id!, { password_hash: hash, name } as any);
-      const updated = await this.usersService.findOne(existing.id!);
-      return this.issueToken(updated);
+      throw new ConflictException('Email already registered');
     }
 
     const hash = await bcrypt.hash(password, 10);

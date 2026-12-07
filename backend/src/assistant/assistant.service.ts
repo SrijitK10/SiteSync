@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
@@ -573,8 +573,9 @@ Respond with ONLY valid JSON strictly adhering to this schema:
     // 6. Check for Task if no attendance or consumption, or if specific task terms appear
     const hasTaskTerms = lower.includes('pending') || lower.includes('baaki') || lower.includes('complete') || lower.includes('shesh') || lower.includes('dhalai') || lower.includes('plaster') || lower.includes('putty');
     if (actions.length === 0 || (hasTaskTerms && !isAttendance)) {
+      const escapedProjectName = (projectName || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const titleWords = text
-        .replace(new RegExp(projectName || '', 'gi'), '')
+        .replace(escapedProjectName ? new RegExp(escapedProjectName, 'gi') : '', '')
         .replace(flatNumMatch ? flatNumMatch[0] : '', '')
         .trim();
 
@@ -677,6 +678,11 @@ Respond with ONLY valid JSON strictly adhering to this schema:
       throw new NotFoundException('Assistant message not found');
     }
 
+    const isPrivileged = user.role === 'admin' || user.role === 'super_admin';
+    if (message.user_id && user.id && message.user_id !== user.id && !isPrivileged) {
+      throw new ForbiddenException('You can only execute your own assistant actions');
+    }
+
     if (message.execution_status === AssistantExecutionStatus.EXECUTED) {
       return toCleanObject<AssistantMessage>(message);
     }
@@ -685,6 +691,21 @@ Respond with ONLY valid JSON strictly adhering to this schema:
     const actions: any[] = Array.isArray(data.actions) && data.actions.length > 0
       ? data.actions
       : [{ ...data, type: message.intent }];
+
+    if (user.role === 'viewer') {
+      const hasRestrictedAction = actions.some(act => {
+        const actionType = act.type || message.intent;
+        return (
+          actionType === 'attendance' ||
+          actionType === AssistantIntent.ATTENDANCE ||
+          actionType === 'task' ||
+          actionType === AssistantIntent.TASK
+        );
+      });
+      if (hasRestrictedAction) {
+        throw new ForbiddenException('Your role does not allow executing attendance or task creations');
+      }
+    }
 
     const createdIds: string[] = [];
     const executionSummaries: string[] = [];
@@ -782,10 +803,17 @@ Respond with ONLY valid JSON strictly adhering to this schema:
     return toCleanObject<AssistantMessage>(message);
   }
 
-  async cancelMessage(messageId: string): Promise<AssistantMessage> {
+  async cancelMessage(
+    messageId: string,
+    user?: { id?: string; role?: string },
+  ): Promise<AssistantMessage> {
     const message = await this.messageRepository.findOne(buildIdFilter(messageId));
     if (!message) {
       throw new NotFoundException('Assistant message not found');
+    }
+    const isPrivileged = user?.role === 'admin' || user?.role === 'super_admin';
+    if (user?.id && message.user_id && message.user_id !== user.id && !isPrivileged) {
+      throw new ForbiddenException('You can only cancel your own assistant actions');
     }
     message.execution_status = AssistantExecutionStatus.CANCELLED;
     message.assistant_reply = '❌ Action cancelled.';
