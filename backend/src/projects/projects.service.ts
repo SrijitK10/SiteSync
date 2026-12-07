@@ -215,7 +215,7 @@ export class ProjectsService {
         const [tasks, pendingRequests, todayAttendance] = await Promise.all([
           this.tasksRepository
             .find({ project_id: project.id })
-            .select('id status due_date needs_follow_up blocker_category')
+            .select('id status due_date needs_follow_up blocker_category progress_pct subtasks')
             .lean()
             .exec(),
           this.materialRequestsRepository.countDocuments({
@@ -233,7 +233,24 @@ export class ProjectsService {
         ]);
 
         const totalTasks = tasks.length;
-        const completedTasks = tasks.filter(t => t.status === 'completed').length;
+        let completedTasks = 0;
+        let taskProgressSum = 0;
+        for (const t of tasks) {
+          const isDone = t.status === 'completed' || (t.status as any) === TaskStatus.COMPLETED;
+          if (isDone) {
+            completedTasks++;
+            taskProgressSum += 1.0;
+          } else if (typeof t.progress_pct === 'number' && t.progress_pct > 0) {
+            taskProgressSum += Math.min(1.0, Math.max(0, t.progress_pct / 100));
+          } else if (Array.isArray(t.subtasks) && t.subtasks.length > 0) {
+            const subDone = t.subtasks.filter(
+              (st: any) => st.status === 'completed' || st.status === TaskStatus.COMPLETED,
+            ).length;
+            taskProgressSum += subDone / t.subtasks.length;
+          } else if (t.status === 'in_progress' || (t.status as any) === TaskStatus.IN_PROGRESS) {
+            taskProgressSum += 0.5;
+          }
+        }
         const overdueTasks = tasks.filter(
           t => t.status !== 'completed' && t.due_date && new Date(t.due_date) < now,
         ).length;
@@ -250,7 +267,7 @@ export class ProjectsService {
             (a.santras_count || 0);
         }
 
-        const completionPct = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+        const completionPct = totalTasks > 0 ? Math.round((taskProgressSum / totalTasks) * 100) : 0;
         const urgencyScore = (overdueTasks * 3) + (openBlockers * 4) + (pendingRequests * 2);
 
         return {
@@ -265,6 +282,7 @@ export class ProjectsService {
           total_tasks: totalTasks,
           completed_tasks: completedTasks,
           completion_pct: completionPct,
+          completion_percentage: completionPct,
           overdue_tasks: overdueTasks,
           open_blockers: openBlockers,
           pending_material_requests: pendingRequests,

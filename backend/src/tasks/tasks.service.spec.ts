@@ -88,6 +88,14 @@ describe('TasksService', () => {
 
     mockNotificationsService = {
       sendNotification: jest.fn().mockResolvedValue(undefined),
+      sendTaskAssignmentNotification: jest.fn().mockResolvedValue({
+        recipientCount: 1,
+        pushSentCount: 1,
+        pushFailureCount: 0,
+        usersWithTokensCount: 1,
+        usersWithoutTokensCount: 0,
+        notifications: [],
+      }),
     };
 
     mockTranslationService = {
@@ -225,6 +233,105 @@ describe('TasksService', () => {
       });
 
       expect(res.id).toBe('att-1');
+    });
+  });
+
+  describe('task assignment notifications', () => {
+    it('notifies assigned users when a task is created with assignees', async () => {
+      mockTasksRepo.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+
+      await service.create(
+        {
+          title: 'Install Main Panel',
+          projectId: 'proj-1',
+          assignedUserIds: ['user-2', 'user-3'],
+        },
+        'admin-1',
+      );
+
+      expect(mockNotificationsService.sendTaskAssignmentNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          task: expect.objectContaining({ title: 'Install Main Panel' }),
+          recipientUserIds: ['user-2', 'user-3'],
+          assignedByUserId: 'admin-1',
+        }),
+      );
+      expect(mockNotificationsService.sendNotification).toHaveBeenCalledWith(
+        'New Task Created',
+        expect.any(String),
+        ['super_admin', 'admin', 'site_manager', 'viewer'],
+        'admin-1',
+        expect.objectContaining({ route: '/projects/proj-1' }),
+        'proj-1',
+        ['user-2', 'user-3'],
+      );
+    });
+
+    it('notifies only newly assigned users when updating task assignees', async () => {
+      const existingTask = {
+        id: 'task-99',
+        title: 'Waterproofing Terrace',
+        project_id: 'proj-1',
+        assigned_to: 'user-2',
+        assigned_user_ids: ['user-2'],
+      };
+      const updatedTask = {
+        ...existingTask,
+        assigned_to: 'user-2',
+        assigned_user_ids: ['user-2', 'user-4'],
+      };
+
+      mockTasksRepo.findOne.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(existingTask),
+        }),
+      });
+      mockTasksRepo.findOneAndUpdate.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(updatedTask),
+        }),
+      });
+
+      await service.update(
+        'task-99',
+        { assignedUserIds: ['user-2', 'user-4'] },
+        'admin-1',
+        'admin',
+      );
+
+      expect(mockNotificationsService.sendTaskAssignmentNotification).toHaveBeenCalledTimes(1);
+      expect(mockNotificationsService.sendTaskAssignmentNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientUserIds: ['user-4'],
+          assignedByUserId: 'admin-1',
+        }),
+      );
+    });
+
+    it('does not send assignment notification when assignees did not change', async () => {
+      const existingTask = {
+        id: 'task-100',
+        title: 'Brick Masonry',
+        project_id: 'proj-1',
+        assigned_to: 'user-2',
+        assigned_user_ids: ['user-2'],
+      };
+
+      mockTasksRepo.findOne.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(existingTask),
+        }),
+      });
+      mockTasksRepo.findOneAndUpdate.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({ ...existingTask, status: 'in_progress' }),
+        }),
+      });
+
+      await service.update('task-100', { status: 'in_progress' }, 'admin-1', 'admin');
+      expect(mockNotificationsService.sendTaskAssignmentNotification).not.toHaveBeenCalled();
     });
   });
 });

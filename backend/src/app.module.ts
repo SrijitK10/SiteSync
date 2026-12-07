@@ -22,11 +22,12 @@ import { ReportsModule } from './reports/reports.module';
 
 // Security configuration for MongoDB connection
 function parseMongoOptions(configService: ConfigService) {
+  const isServerless = Boolean(process.env.VERCEL);
   return {
     tls: true,
     tlsAllowInvalidCertificates: false,
-    minPoolSize: 5,
-    maxPoolSize: 50,
+    minPoolSize: isServerless ? 1 : 5,
+    maxPoolSize: isServerless ? 10 : 50,
   };
 }
 

@@ -76,7 +76,6 @@ describe('AssistantService', () => {
     findAllCatalog: jest.fn().mockResolvedValue([
       { id: 'mat-cement', name: 'Ultratech Cement', default_unit: 'bags', category: 'Cement' },
     ]),
-    logConsumption: jest.fn().mockResolvedValue({ status: 'ok' }),
     createRequest: jest.fn().mockResolvedValue({ id: 'req-1', status: 'pending' }),
   };
 

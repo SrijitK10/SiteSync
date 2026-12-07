@@ -52,6 +52,9 @@ export class User {
   @Prop()
   fcm_token: string;
 
+  @Prop({ type: [String], default: [] })
+  fcm_tokens: string[];
+
   @Prop({ default: 'viewer' })
   role: string; // super_admin, admin, site_manager, viewer
 

@@ -9,7 +9,7 @@ import { Model, Types } from 'mongoose';
 import { randomUUID } from 'crypto';
 import * as bcrypt from 'bcrypt';
 import { User, UserDocument } from './entities/user.entity';
-import { buildIdFilter, toCleanObject, toCleanObjects } from '../common/mongo-id.util';
+import { buildIdFilter, buildIdsFilter, toCleanObject, toCleanObjects } from '../common/mongo-id.util';
 
 @Injectable()
 export class UsersService {
@@ -212,17 +212,97 @@ export class UsersService {
     }
   }
 
+  extractUserTokens(user: any): string[] {
+    if (!user) return [];
+    const tokens = new Set<string>();
+    if (typeof user.fcm_token === 'string' && user.fcm_token.trim()) {
+      tokens.add(user.fcm_token.trim());
+    }
+    if (Array.isArray(user.fcm_tokens)) {
+      for (const t of user.fcm_tokens) {
+        if (typeof t === 'string' && t.trim()) {
+          tokens.add(t.trim());
+        }
+      }
+    }
+    return Array.from(tokens);
+  }
+
   async updateFcmToken(id: string, fcm_token: string): Promise<User> {
+    const token = typeof fcm_token === 'string' ? fcm_token.trim() : '';
+    if (!token) {
+      return this.findOne(id);
+    }
+
+    // Ensure a shared/re-logged-in device token is detached from previous accounts
+    if (typeof this.userModel.updateMany === 'function') {
+      const excludeFilter = Types.ObjectId.isValid(id)
+        ? { id: { $ne: id }, _id: { $ne: new Types.ObjectId(id) } }
+        : { id: { $ne: id } };
+      await this.userModel
+        .updateMany({ ...excludeFilter, fcm_token: token }, { $set: { fcm_token: null } })
+        .exec();
+      await this.userModel
+        .updateMany({ ...excludeFilter, fcm_tokens: token }, { $pull: { fcm_tokens: token } })
+        .exec();
+    }
+
     const user = await this.userModel
       .findOneAndUpdate(
         buildIdFilter(id),
-        { $set: { fcm_token } },
+        { $set: { fcm_token: token }, $addToSet: { fcm_tokens: token } },
         { returnDocument: 'after' },
       )
       .lean()
       .exec();
     if (!user) throw new NotFoundException('User not found');
     return toCleanObject<User>(user);
+  }
+
+  async removeFcmToken(id: string, fcm_token?: string): Promise<{ success: boolean }> {
+    const token = typeof fcm_token === 'string' ? fcm_token.trim() : '';
+    if (!token) {
+      const updated = await this.userModel
+        .findOneAndUpdate(
+          buildIdFilter(id),
+          { $set: { fcm_token: null, fcm_tokens: [] } },
+          { returnDocument: 'after' },
+        )
+        .lean()
+        .exec();
+      if (!updated) throw new NotFoundException('User not found');
+      return { success: true };
+    }
+
+    const existing = await this.userModel.findOne(buildIdFilter(id)).lean().exec();
+    if (!existing) throw new NotFoundException('User not found');
+
+    const remainingTokens = this.extractUserTokens(existing).filter(t => t !== token);
+    const nextPrimaryToken =
+      existing.fcm_token === token ? (remainingTokens[0] || null) : existing.fcm_token || null;
+
+    await this.userModel
+      .findOneAndUpdate(
+        buildIdFilter(id),
+        { $set: { fcm_token: nextPrimaryToken, fcm_tokens: remainingTokens } },
+        { returnDocument: 'after' },
+      )
+      .exec();
+    return { success: true };
+  }
+
+  async removeInvalidFcmTokens(tokens: string[]): Promise<void> {
+    const cleanTokens = Array.from(
+      new Set((tokens || []).map(t => String(t).trim()).filter(Boolean)),
+    );
+    if (!cleanTokens.length || typeof this.userModel.updateMany !== 'function') return;
+
+    await this.userModel
+      .updateMany({ fcm_token: { $in: cleanTokens } }, { $set: { fcm_token: null } })
+      .exec();
+    await this.userModel
+      .updateMany({ fcm_tokens: { $in: cleanTokens } }, { $pull: { fcm_tokens: { $in: cleanTokens } } })
+      .exec();
   }
 
   async remove(id: string): Promise<void> {
@@ -232,33 +312,92 @@ export class UsersService {
     }
   }
 
+  async findUsersByIds(userIds: string[]): Promise<User[]> {
+    const cleanIds = Array.from(
+      new Set((userIds || []).map(uid => String(uid || '').trim()).filter(Boolean)),
+    );
+    if (!cleanIds.length) return [];
+
+    const users = await this.userModel
+      .find(buildIdsFilter(cleanIds))
+      .select('id name phone email role fcm_token fcm_tokens notification_preferences')
+      .lean()
+      .exec();
+    return toCleanObjects<User>(users);
+  }
+
+  async findTokensByUserIds(userIds: string[], excludeUserId?: string): Promise<string[]> {
+    const cleanIds = Array.from(
+      new Set((userIds || []).map(uid => String(uid || '').trim()).filter(Boolean)),
+    ).filter(uid => !excludeUserId || uid !== excludeUserId);
+    if (!cleanIds.length) return [];
+
+    const users = await this.findUsersByIds(cleanIds);
+    const tokens = new Set<string>();
+    for (const u of users) {
+      if (excludeUserId && (u.id === excludeUserId || (u as any)._id?.toString() === excludeUserId)) {
+        continue;
+      }
+      for (const t of this.extractUserTokens(u)) {
+        tokens.add(t);
+      }
+    }
+    return Array.from(tokens);
+  }
+
   async findTokensByRoles(
     roles: string[],
     excludeUserId?: string,
     projectId?: string,
     preferenceKey?: 'instant_critical' | 'daily_digest',
+    excludeUserIds?: string[],
   ): Promise<string[]> {
-    const query: any = {
-      role: { $in: roles },
-      fcm_token: { $ne: null },
-    };
+    const andConditions: any[] = [
+      { role: { $in: roles } },
+      {
+        $or: [
+          { fcm_token: { $nin: [null, ''] } },
+          { 'fcm_tokens.0': { $exists: true } },
+        ],
+      },
+    ];
 
     if (preferenceKey) {
-      query.$or = [
-        { [`notification_preferences.${preferenceKey}`]: { $ne: false } },
-        { notification_preferences: { $exists: false } },
-      ];
+      andConditions.push({
+        $or: [
+          { [`notification_preferences.${preferenceKey}`]: { $ne: false } },
+          { notification_preferences: { $exists: false } },
+        ],
+      });
     }
 
-    if (excludeUserId) {
-      query.id = { $ne: excludeUserId };
-      if (Types.ObjectId.isValid(excludeUserId)) {
-        query._id = { $ne: new Types.ObjectId(excludeUserId) };
+    const excluded = new Set<string>(
+      [excludeUserId, ...(excludeUserIds || [])].filter((v): v is string => !!v && !!v.trim()),
+    );
+    if (excluded.size > 0) {
+      const excludedArr = Array.from(excluded);
+      andConditions.push({ id: { $nin: excludedArr } });
+      const excludedObjIds = excludedArr
+        .filter(uid => Types.ObjectId.isValid(uid))
+        .map(uid => new Types.ObjectId(uid));
+      if (excludedObjIds.length > 0) {
+        andConditions.push({ _id: { $nin: excludedObjIds } });
       }
     }
 
-    const users = await this.userModel.find(query).select('fcm_token').lean().exec();
-    return users.map(u => u.fcm_token).filter(Boolean);
+    const users = await this.userModel
+      .find({ $and: andConditions })
+      .select('fcm_token fcm_tokens')
+      .lean()
+      .exec();
+
+    const tokens = new Set<string>();
+    for (const u of users) {
+      for (const t of this.extractUserTokens(u)) {
+        tokens.add(t);
+      }
+    }
+    return Array.from(tokens);
   }
 
   async updateNotificationPreferences(

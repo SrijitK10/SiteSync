@@ -3,9 +3,7 @@ import { getModelToken } from '@nestjs/mongoose';
 import { DashboardService } from './dashboard.service';
 import { Project } from '../projects/entities/project.entity';
 import { Task } from '../tasks/entities/task.entity';
-import { SiteInventory } from '../materials/entities/site-inventory.entity';
 import { MaterialRequest } from '../materials/entities/material-request.entity';
-import { MaterialInvoice } from '../materials/entities/material-invoice.entity';
 import { Milestone } from '../milestones/entities/milestone.entity';
 import { Attendance } from '../attendance/entities/attendance.entity';
 import { User } from '../users/entities/user.entity';
@@ -37,9 +35,7 @@ describe('DashboardService (Control Tower)', () => {
 
   let mockProjectsRepo: any;
   let mockTasksRepo: any;
-  let mockSiteInventoryRepo: any;
   let mockRequestsRepo: any;
-  let mockInvoicesRepo: any;
   let mockMilestonesRepo: any;
   let mockAttendanceRepo: any;
   let mockUsersRepo: any;
@@ -109,29 +105,6 @@ describe('DashboardService (Control Tower)', () => {
       },
     ];
 
-    // Inventories
-    const inventory = [
-      {
-        project_id: 'proj-healthy',
-        material_sku_id: 'sku-cement',
-        current_qty: 250,
-        low_stock_threshold: 20,
-      },
-      // At-risk site has out-of-stock and low-stock items
-      {
-        project_id: 'proj-at-risk',
-        material_sku_id: 'sku-cement',
-        current_qty: 0, // out of stock (Red)
-        low_stock_threshold: 20,
-      },
-      {
-        project_id: 'proj-at-risk',
-        material_sku_id: 'sku-steel-12',
-        current_qty: 5, // low stock (Amber)
-        low_stock_threshold: 15,
-      },
-    ];
-
     // Material requests (pending POs)
     const requests = [
       {
@@ -144,21 +117,6 @@ describe('DashboardService (Control Tower)', () => {
         urgency: 'urgent',
         created_at: new Date(),
         notes: 'Urgent concrete pour foundation',
-      },
-    ];
-
-    // Material Invoices (flagged OCR/damaged)
-    const invoices = [
-      {
-        id: 'inv-at-risk-1',
-        project_id: 'proj-at-risk',
-        invoice_no: 'GST-CH-9901',
-        vendor_name: 'Apex Steel Distributors',
-        qty_received: 48,
-        qty_damaged: 2,
-        ocr_status: 'mismatch_flagged',
-        payment_status: 'disputed',
-        received_at: new Date(),
       },
     ];
 
@@ -244,26 +202,12 @@ describe('DashboardService (Control Tower)', () => {
       }),
     };
 
-    mockSiteInventoryRepo = {
-      find: jest.fn().mockImplementation((filter: any) => {
-        const res = inventory.filter((i) => !filter?.project_id || i.project_id === filter.project_id);
-        return makeQuery(res);
-      }),
-    };
-
     mockRequestsRepo = {
       find: jest.fn().mockImplementation((filter: any) => {
         let res = requests.filter((r) => !filter?.project_id || r.project_id === filter.project_id);
         if (filter?.status) {
           res = res.filter((r) => r.status === filter.status);
         }
-        return makeQuery(res);
-      }),
-    };
-
-    mockInvoicesRepo = {
-      find: jest.fn().mockImplementation((filter: any) => {
-        const res = invoices.filter((i) => !filter?.project_id || i.project_id === filter.project_id);
         return makeQuery(res);
       }),
     };
@@ -294,9 +238,7 @@ describe('DashboardService (Control Tower)', () => {
         DashboardService,
         { provide: getModelToken(Project.name), useValue: mockProjectsRepo },
         { provide: getModelToken(Task.name), useValue: mockTasksRepo },
-        { provide: getModelToken(SiteInventory.name), useValue: mockSiteInventoryRepo },
         { provide: getModelToken(MaterialRequest.name), useValue: mockRequestsRepo },
-        { provide: getModelToken(MaterialInvoice.name), useValue: mockInvoicesRepo },
         { provide: getModelToken(Milestone.name), useValue: mockMilestonesRepo },
         { provide: getModelToken(Attendance.name), useValue: mockAttendanceRepo },
         { provide: getModelToken(User.name), useValue: mockUsersRepo },
@@ -328,10 +270,7 @@ describe('DashboardService (Control Tower)', () => {
       expect(topProject.urgency_score).toBeGreaterThan(0);
       expect(topProject.overdue_tasks_count).toBe(2);
       expect(topProject.open_blockers_count).toBe(1);
-      expect(topProject.red_stock_count).toBe(1);
-      expect(topProject.amber_stock_count).toBe(1);
       expect(topProject.pending_pos_count).toBe(1);
-      expect(topProject.flagged_invoices_count).toBe(1);
 
       // Verify healthy project is #2 with lower urgency score
       const secondProject = data.projects[1];
@@ -352,11 +291,6 @@ describe('DashboardService (Control Tower)', () => {
       expect(poItem?.project_id).toBe('proj-at-risk');
       expect(poItem?.project_name).toBe('Tower Horizon (At-Risk)');
       expect(poItem?.accent_color).toBe('#EF4444');
-
-      // Find flagged invoice item
-      const invoiceItem = data.approval_inbox.find((i) => i.type === 'invoice_mismatch');
-      expect(invoiceItem).toBeDefined();
-      expect(invoiceItem?.project_id).toBe('proj-at-risk');
 
       // Find blocker item
       const blockerItem = data.approval_inbox.find((i) => i.type === 'task_blocker');
@@ -379,7 +313,7 @@ describe('DashboardService (Control Tower)', () => {
       expect(data.summary.total_active_sites).toBe(2);
       expect(data.summary.critical_sites_count).toBe(1);
       expect(data.summary.healthy_sites_count).toBe(1);
-      expect(data.summary.pending_approvals_count).toBe(3);
+      expect(data.summary.pending_approvals_count).toBe(2);
       // Total workers today = 17 (proj-healthy) + 15 (Bengal Earthmovers on at-risk) + 21 (Kolkata Masonry) = 53
       expect(data.summary.total_workers_today).toBe(53);
     });

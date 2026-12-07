@@ -6,16 +6,13 @@ import * as ExcelJS from 'exceljs';
 import { Project, ProjectDocument } from '../projects/entities/project.entity';
 import { Task, TaskDocument, TaskStatus } from '../tasks/entities/task.entity';
 import { Attendance, AttendanceDocument } from '../attendance/entities/attendance.entity';
-import { SiteInventory, SiteInventoryDocument } from '../materials/entities/site-inventory.entity';
-import { InventoryTransaction, InventoryTransactionDocument } from '../materials/entities/inventory-transaction.entity';
-import { MaterialCatalog, MaterialCatalogDocument } from '../materials/entities/material-catalog.entity';
-import { MaterialInvoice, MaterialInvoiceDocument } from '../materials/entities/material-invoice.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import { buildIdFilter } from '../common/mongo-id.util';
 
 @Injectable()
 export class ReportsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ReportsService.name);
+  private initialCronTimer: NodeJS.Timeout | null = null;
   private sundayCronTimer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -25,22 +22,22 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     private readonly taskRepo: Model<TaskDocument>,
     @InjectModel(Attendance.name)
     private readonly attendanceRepo: Model<AttendanceDocument>,
-    @InjectModel(SiteInventory.name)
-    private readonly inventoryRepo: Model<SiteInventoryDocument>,
-    @InjectModel(InventoryTransaction.name)
-    private readonly transactionRepo: Model<InventoryTransactionDocument>,
-    @InjectModel(MaterialCatalog.name)
-    private readonly catalogRepo: Model<MaterialCatalogDocument>,
-    @InjectModel(MaterialInvoice.name)
-    private readonly invoiceRepo: Model<MaterialInvoiceDocument>,
     private readonly notificationsService: NotificationsService,
   ) {}
 
   onModuleInit() {
+    if (process.env.VERCEL) {
+      this.logger.log('Skipping in-process weekly report timer on Vercel (handled by Vercel Schedules).');
+      return;
+    }
     this.scheduleSundayNightCron();
   }
 
   onModuleDestroy() {
+    if (this.initialCronTimer) {
+      clearTimeout(this.initialCronTimer);
+      this.initialCronTimer = null;
+    }
     if (this.sundayCronTimer) {
       clearInterval(this.sundayCronTimer);
       this.sundayCronTimer = null;
@@ -65,7 +62,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     const firstDelay = calculateDelayUntilSunday9PM();
     this.logger.log(`Sunday Night Weekly Company Excel scheduled. Next run in ${Math.round(firstDelay / 1000 / 60)} minutes.`);
 
-    setTimeout(() => {
+    this.initialCronTimer = setTimeout(() => {
       this.runSundayNightWeeklyReport().catch(err =>
         this.logger.error('Error during scheduled Sunday report execution', err),
       );
@@ -118,14 +115,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       .lean()
       .exec();
 
-    // 2. Fetch catalogs for name resolution
-    const catalogs = await this.catalogRepo.find().lean().exec();
-    const catalogMap = new Map<string, any>();
-    for (const c of catalogs) {
-      catalogMap.set(c.id, c);
-      if ((c as any)._id) catalogMap.set((c as any)._id.toString(), c);
-    }
-
     // Initialize ExcelJS Workbook
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'SiteSync Platform';
@@ -175,12 +164,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       safeSheetName: string;
       tasks: any[];
       attendance: any[];
-      inventory: any[];
-      transactions: any[];
-      invoices: any[];
       totalLabourManDays: number;
-      totalVerifiedSpend: number;
-      totalPendingDues: number;
       tasksCompleted: number;
       activeTasks: number;
       openBlockers: number;
@@ -191,7 +175,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     const usedSheetNames = new Set<string>(['Company Summary']);
 
     for (const p of projects) {
-      const [tasks, attendance, inventory, transactions, invoices] = await Promise.all([
+      const [tasks, attendance] = await Promise.all([
         this.taskRepo.find({ project_id: p.id }).lean().exec(),
         this.attendanceRepo.find({
           project_id: p.id,
@@ -199,15 +183,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
             { created_at: { $gte: startDate, $lte: endDate } },
             { date: { $gte: startDate.toISOString().split('T')[0], $lte: endDate.toISOString().split('T')[0] } },
           ],
-        }).lean().exec(),
-        this.inventoryRepo.find({ project_id: p.id }).lean().exec(),
-        this.transactionRepo.find({
-          project_id: p.id,
-          created_at: { $gte: startDate, $lte: endDate },
-        }).lean().exec(),
-        this.invoiceRepo.find({
-          project_id: p.id,
-          received_at: { $gte: startDate, $lte: endDate },
         }).lean().exec(),
       ]);
 
@@ -219,19 +194,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
           (a.mistris_count || 0) +
           (a.maati_kata_count || 0) +
           (a.santras_count || 0);
-      }
-
-      // Calculate invoice totals
-      let totalVerifiedSpend = 0;
-      let totalPendingDues = 0;
-      for (const inv of invoices) {
-        const amt = inv.ocr_extracted?.total_amount || 0;
-        if (inv.ocr_status === 'verified') {
-          totalVerifiedSpend += amt;
-        }
-        if (inv.payment_status === 'pending') {
-          totalPendingDues += amt;
-        }
       }
 
       // Calculate task progress
@@ -260,12 +222,7 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
         safeSheetName: sheetName,
         tasks,
         attendance,
-        inventory,
-        transactions,
-        invoices,
         totalLabourManDays,
-        totalVerifiedSpend,
-        totalPendingDues,
         tasksCompleted: tasksCompletedInWindow,
         activeTasks,
         openBlockers,
@@ -297,8 +254,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
 
     // 2. Summary KPI Cards
     const companyTotalLabour = projectAggregates.reduce((sum, p) => sum + p.totalLabourManDays, 0);
-    const companyTotalVerifiedSpend = projectAggregates.reduce((sum, p) => sum + p.totalVerifiedSpend, 0);
-    const companyTotalPendingDues = projectAggregates.reduce((sum, p) => sum + p.totalPendingDues, 0);
     const companyAvgProgress =
       projectAggregates.length > 0
         ? Math.round(projectAggregates.reduce((sum, p) => sum + p.completionPercentage, 0) / projectAggregates.length)
@@ -309,8 +264,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     const kpiHeaderRow = summarySheet.addRow([
       'Active Sites',
       'Total Weekly Labour',
-      'Total Verified Spend',
-      'Pending Vendor Dues',
       'Portfolio Avg Progress',
     ]);
     kpiHeaderRow.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF475569' } };
@@ -319,8 +272,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     const kpiValuesRow = summarySheet.addRow([
       projectAggregates.length,
       `${companyTotalLabour} Man-Days`,
-      `₹ ${companyTotalVerifiedSpend.toLocaleString('en-IN')}`,
-      `₹ ${companyTotalPendingDues.toLocaleString('en-IN')}`,
       `${companyAvgProgress}%`,
     ]);
     kpiValuesRow.font = { name: 'Calibri', size: 13, bold: true, color: { argb: `FF${brandNavy}` } };
@@ -338,8 +289,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       'Tasks Completed',
       'Active Tasks',
       'Open Blockers',
-      'Verified Material Spend (₹)',
-      'Pending Vendor Invoices (₹)',
     ]);
     tableHeaderRow.height = 26;
     tableHeaderRow.eachCell(cell => {
@@ -360,8 +309,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
         agg.tasksCompleted,
         agg.activeTasks,
         agg.openBlockers,
-        agg.totalVerifiedSpend,
-        agg.totalPendingDues,
       ]);
       dataRow.height = 22;
       dataRow.eachCell((cell, colNumber) => {
@@ -369,9 +316,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
         cell.font = { name: 'Calibri', size: 10 };
         if (colNumber === 2 || colNumber === 3) {
           cell.alignment = { vertical: 'middle', horizontal: 'left' };
-        } else if (colNumber === 9 || colNumber === 10) {
-          cell.alignment = { vertical: 'middle', horizontal: 'right' };
-          cell.numFmt = '₹ #,##0.00';
         } else {
           cell.alignment = { vertical: 'middle', horizontal: 'center' };
         }
@@ -388,8 +332,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       projectAggregates.reduce((sum, p) => sum + p.tasksCompleted, 0),
       projectAggregates.reduce((sum, p) => sum + p.activeTasks, 0),
       projectAggregates.reduce((sum, p) => sum + p.openBlockers, 0),
-      companyTotalVerifiedSpend,
-      companyTotalPendingDues,
     ]);
     totalsRow.height = 26;
     totalsRow.eachCell((cell, colNumber) => {
@@ -398,9 +340,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       cell.border = thinBorder;
       if (colNumber === 2) {
         cell.alignment = { vertical: 'middle', horizontal: 'left' };
-      } else if (colNumber === 9 || colNumber === 10) {
-        cell.alignment = { vertical: 'middle', horizontal: 'right' };
-        cell.numFmt = '₹ #,##0.00';
       } else {
         cell.alignment = { vertical: 'middle', horizontal: 'center' };
       }
@@ -415,8 +354,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       { width: 18 },
       { width: 16 },
       { width: 16 },
-      { width: 26 },
-      { width: 26 },
     ];
 
     // ==========================================
@@ -555,131 +492,6 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
           c.font = { name: 'Calibri', size: 10, bold: true };
           c.border = thinBorder;
           c.alignment = { vertical: 'middle', horizontal: 'center' };
-        });
-      }
-
-      sheet.addRow([]); // Spacer
-
-      // Section D: Material Stock Movement Ledger
-      const matSecHeader = sheet.addRow(['SECTION 3: MATERIAL STOCK MOVEMENT LEDGER']);
-      matSecHeader.font = { name: 'Calibri', size: 11, bold: true, color: { argb: `FF${brandNavy}` } };
-
-      const matHeader = sheet.addRow([
-        'Material SKU',
-        'Category',
-        'Unit',
-        'Opening / Base Stock',
-        'Received (+)',
-        'Consumed (-)',
-        'Closing Stock',
-      ]);
-      matHeader.height = 24;
-      matHeader.eachCell(cell => {
-        cell.fill = headerFill;
-        cell.font = headerFont;
-        cell.alignment = { vertical: 'middle', horizontal: 'center' };
-        cell.border = thinBorder;
-      });
-
-      if (agg.inventory.length === 0) {
-        const r = sheet.addRow(['No inventory tracked for this project', '', '', '', '', '', '']);
-        r.eachCell(c => (c.font = { italic: true, color: { argb: 'FF94A3B8' } }));
-      } else {
-        for (const item of agg.inventory) {
-          const catalog = catalogMap.get(item.material_sku_id) || {};
-          const itemTxns = agg.transactions.filter(t => t.material_sku_id === item.material_sku_id);
-          const received = itemTxns
-            .filter(t => t.type === 'received' || t.type === 'transfer_in')
-            .reduce((sum, t) => sum + (t.qty_delta || 0), 0);
-          const consumed = itemTxns
-            .filter(t => t.type === 'consumed' || t.type === 'transfer_out')
-            .reduce((sum, t) => sum + Math.abs(t.qty_delta || 0), 0);
-
-          const r = sheet.addRow([
-            catalog.name || item.material_sku_id,
-            catalog.category || 'General',
-            catalog.default_unit || 'Units',
-            item.current_qty - received + consumed,
-            received,
-            consumed,
-            item.current_qty,
-          ]);
-          r.height = 20;
-          r.eachCell(cell => {
-            cell.border = thinBorder;
-            cell.font = { name: 'Calibri', size: 10 };
-            cell.alignment = { vertical: 'middle', horizontal: 'center' };
-          });
-        }
-      }
-
-      sheet.addRow([]); // Spacer
-
-      // Section E: Verified & Pending Invoices Breakdown
-      const invSecHeader = sheet.addRow(['SECTION 4: VERIFIED & PENDING INVOICES BREAKDOWN']);
-      invSecHeader.font = { name: 'Calibri', size: 11, bold: true, color: { argb: `FF${brandNavy}` } };
-
-      const invHeader = sheet.addRow([
-        'Invoice / Challan No.',
-        'Vendor Name',
-        'Received Date',
-        'Total Amount (₹)',
-        'OCR Status',
-        'Payment Status',
-      ]);
-      invHeader.height = 24;
-      invHeader.eachCell(cell => {
-        cell.fill = headerFill;
-        cell.font = headerFont;
-        cell.alignment = { vertical: 'middle', horizontal: 'center' };
-        cell.border = thinBorder;
-      });
-
-      if (agg.invoices.length === 0) {
-        const r = sheet.addRow(['No invoices or challans recorded during this period', '', '', '', '', '']);
-        r.eachCell(c => (c.font = { italic: true, color: { argb: 'FF94A3B8' } }));
-      } else {
-        for (const inv of agg.invoices) {
-          const amt = inv.ocr_extracted?.total_amount || 0;
-          const r = sheet.addRow([
-            inv.ocr_extracted?.invoice_no || inv.id.slice(0, 8),
-            inv.ocr_extracted?.vendor_name || 'Standard Vendor',
-            inv.received_at ? new Date(inv.received_at).toISOString().split('T')[0] : 'N/A',
-            amt,
-            inv.ocr_status?.toUpperCase() || 'PENDING',
-            inv.payment_status?.toUpperCase() || 'PENDING',
-          ]);
-          r.height = 20;
-          r.eachCell((cell, colNum) => {
-            cell.border = thinBorder;
-            cell.font = { name: 'Calibri', size: 10 };
-            if (colNum === 4) {
-              cell.alignment = { vertical: 'middle', horizontal: 'right' };
-              cell.numFmt = '₹ #,##0.00';
-            } else {
-              cell.alignment = { vertical: 'middle', horizontal: 'center' };
-            }
-          });
-        }
-
-        // Invoices Project Totals
-        const invTotalRow = sheet.addRow([
-          'PROJECT VERIFIED SPEND TOTAL',
-          '',
-          '',
-          agg.totalVerifiedSpend,
-          `PENDING DUES: ₹ ${agg.totalPendingDues.toLocaleString('en-IN')}`,
-          '',
-        ]);
-        invTotalRow.height = 24;
-        invTotalRow.eachCell((c, colNum) => {
-          c.fill = totalsFill;
-          c.font = { name: 'Calibri', size: 10, bold: true };
-          c.border = thinBorder;
-          if (colNum === 4) {
-            c.alignment = { vertical: 'middle', horizontal: 'right' };
-            c.numFmt = '₹ #,##0.00';
-          }
         });
       }
 

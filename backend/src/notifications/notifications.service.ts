@@ -1,6 +1,14 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { randomUUID } from 'crypto';
 import * as admin from 'firebase-admin';
 import { UsersService } from '../users/users.service';
+import {
+  UserNotification,
+  UserNotificationDocument,
+} from './entities/user-notification.entity';
+import { buildIdFilter, toCleanObject, toCleanObjects } from '../common/mongo-id.util';
 
 export interface InstantCriticalAlertOptions {
   title: string;
@@ -18,11 +26,56 @@ export interface DailyDigestAlertOptions {
   data?: Record<string, string>;
 }
 
+export interface SendToUsersOptions {
+  userIds: string[];
+  title: string;
+  body: string;
+  type?: string;
+  taskId?: string | null;
+  taskIds?: string[];
+  projectId?: string | null;
+  flatId?: string | null;
+  route?: string | null;
+  senderId?: string | null;
+  senderName?: string | null;
+  priority?: 'high' | 'normal';
+  channelId?: string;
+  data?: Record<string, string>;
+  metadata?: Record<string, any>;
+}
+
+export interface SendToUsersResult {
+  recipientCount: number;
+  pushSentCount: number;
+  pushFailureCount: number;
+  usersWithTokensCount: number;
+  usersWithoutTokensCount: number;
+  notifications: UserNotification[];
+}
+
+export interface TaskAssignmentNotificationOptions {
+  task: any;
+  recipientUserIds: string[];
+  assignedByUserId?: string | null;
+  assignedByName?: string | null;
+}
+
+interface MulticastDispatchResult {
+  successCount: number;
+  failureCount: number;
+  invalidTokens: string[];
+}
+
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
 
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    @Optional()
+    @InjectModel(UserNotification.name)
+    private readonly userNotificationRepo?: Model<UserNotificationDocument>,
+  ) {}
 
   /**
    * General role-based notification dispatch (Backwards compatible)
@@ -34,12 +87,15 @@ export class NotificationsService {
     excludeUserId: string,
     data?: any,
     projectId?: string,
+    excludeUserIds?: string[],
   ) {
     try {
       const tokens = await this.usersService.findTokensByRoles(
         recipientRoles,
         excludeUserId,
         projectId,
+        undefined,
+        excludeUserIds,
       );
 
       if (!tokens || tokens.length === 0) {
@@ -51,6 +107,317 @@ export class NotificationsService {
     } catch (error) {
       this.logger.error('Error sending notification:', error);
     }
+  }
+
+  /**
+   * Send push + persisted in-app notifications directly to specific user IDs.
+   */
+  async sendToUsers(options: SendToUsersOptions): Promise<SendToUsersResult> {
+    const cleanUserIds = Array.from(
+      new Set((options.userIds || []).map(id => String(id || '').trim()).filter(Boolean)),
+    );
+    if (!cleanUserIds.length) {
+      return {
+        recipientCount: 0,
+        pushSentCount: 0,
+        pushFailureCount: 0,
+        usersWithTokensCount: 0,
+        usersWithoutTokensCount: 0,
+        notifications: [],
+      };
+    }
+
+    const type = options.type || 'general';
+    const priority = options.priority || 'high';
+    const channelId =
+      options.channelId ||
+      (type === 'task_assigned' || type === 'task_reminder'
+        ? 'task_notifications'
+        : priority === 'high'
+          ? 'critical_alerts'
+          : 'daily_digest');
+
+    const route = options.route || '/my-tasks';
+    const allTokens = new Set<string>();
+    const canonicalUserTokenMap = new Map<string, string[]>();
+    let usersWithTokensCount = 0;
+
+    if (typeof (this.usersService as any).findUsersByIds === 'function') {
+      const users = await this.usersService.findUsersByIds(cleanUserIds);
+      const userLookup = new Map<string, any>();
+      for (const u of users) {
+        const canonicalId = String(u.id || (u as any)._id || '');
+        if (canonicalId) userLookup.set(canonicalId, u);
+        if ((u as any)._id) userLookup.set((u as any)._id.toString(), u);
+      }
+
+      for (const uid of cleanUserIds) {
+        const user = userLookup.get(uid);
+        const tokens =
+          typeof (this.usersService as any).extractUserTokens === 'function'
+            ? this.usersService.extractUserTokens(user)
+            : user?.fcm_token
+              ? [user.fcm_token]
+              : [];
+        canonicalUserTokenMap.set(uid, tokens);
+        if (tokens.length > 0) {
+          usersWithTokensCount++;
+          for (const t of tokens) allTokens.add(t);
+        }
+      }
+    } else if (typeof (this.usersService as any).findTokensByUserIds === 'function') {
+      const tokens = await this.usersService.findTokensByUserIds(cleanUserIds);
+      for (const t of tokens) allTokens.add(t);
+      usersWithTokensCount = tokens.length > 0 ? cleanUserIds.length : 0;
+    }
+
+    const tokensArray = Array.from(allTokens);
+    let pushSentCount = 0;
+    let pushFailureCount = 0;
+
+    if (tokensArray.length > 0) {
+      const payloadData: Record<string, string> = {
+        ...(options.data || {}),
+        type,
+        route,
+        task_id: options.taskId || '',
+        taskId: options.taskId || '',
+        project_id: options.projectId || '',
+        projectId: options.projectId || '',
+        flat_id: options.flatId || '',
+        flatId: options.flatId || '',
+      };
+
+      const dispatchResult =
+        (await this.dispatchMulticast(
+          options.title,
+          options.body,
+          tokensArray,
+          payloadData,
+          priority,
+          channelId,
+        )) ?? {
+          successCount: tokensArray.length,
+          failureCount: 0,
+          invalidTokens: [],
+        };
+
+      pushSentCount = dispatchResult.successCount;
+      pushFailureCount = dispatchResult.failureCount;
+
+      if (
+        dispatchResult.invalidTokens.length > 0 &&
+        typeof (this.usersService as any).removeInvalidFcmTokens === 'function'
+      ) {
+        await this.usersService
+          .removeInvalidFcmTokens(dispatchResult.invalidTokens)
+          .catch(err => this.logger.warn('Failed to clean invalid FCM tokens:', err));
+      }
+    }
+
+    const usersWithoutTokensCount = Math.max(0, cleanUserIds.length - usersWithTokensCount);
+
+    const notifications: UserNotification[] = [];
+    if (this.userNotificationRepo) {
+      const docsToInsert = cleanUserIds.map(uid => {
+        const userTokens = canonicalUserTokenMap.get(uid) || [];
+        let pushStatus: string;
+        if (userTokens.length === 0 && tokensArray.length === 0) {
+          pushStatus = 'no_token';
+        } else if (userTokens.length === 0) {
+          pushStatus = 'no_token';
+        } else if (pushSentCount > 0 && pushFailureCount === 0) {
+          pushStatus = 'sent';
+        } else if (pushSentCount > 0) {
+          pushStatus = 'partial';
+        } else {
+          pushStatus = 'failed';
+        }
+
+        return {
+          id: randomUUID(),
+          user_id: uid,
+          type,
+          title: options.title,
+          body: options.body,
+          project_id: options.projectId || null,
+          flat_id: options.flatId || null,
+          task_id: options.taskId || null,
+          task_ids: options.taskIds || (options.taskId ? [options.taskId] : []),
+          route,
+          sender_id: options.senderId || null,
+          sender_name: options.senderName || null,
+          is_read: false,
+          read_at: null,
+          push_status: pushStatus,
+          metadata: options.metadata || {},
+        };
+      });
+
+      const inserted = await this.userNotificationRepo.insertMany(docsToInsert);
+      for (const doc of inserted) {
+        notifications.push(toCleanObject<UserNotification>(doc));
+      }
+    }
+
+    return {
+      recipientCount: cleanUserIds.length,
+      pushSentCount,
+      pushFailureCount,
+      usersWithTokensCount,
+      usersWithoutTokensCount,
+      notifications,
+    };
+  }
+
+  /**
+   * Formats and sends a task assignment notification to one or more newly assigned users.
+   */
+  async sendTaskAssignmentNotification(
+    options: TaskAssignmentNotificationOptions,
+  ): Promise<SendToUsersResult> {
+    const { task, recipientUserIds, assignedByUserId, assignedByName } = options;
+    const cleanRecipients = Array.from(
+      new Set((recipientUserIds || []).map(id => String(id || '').trim()).filter(Boolean)),
+    );
+    if (!cleanRecipients.length || !task) {
+      return {
+        recipientCount: 0,
+        pushSentCount: 0,
+        pushFailureCount: 0,
+        usersWithTokensCount: 0,
+        usersWithoutTokensCount: 0,
+        notifications: [],
+      };
+    }
+
+    const taskTitle = String(task.title || 'Untitled Task').trim();
+    const projectName = String(task.project?.name || '').trim();
+    const flatLabel = String(task.flat?.flat_number || task.area_name || '').trim();
+    const priority = String(task.priority || 'medium').toLowerCase();
+    const dueStr = this.formatShortDate(task.due_date);
+
+    const contextParts: string[] = [];
+    if (flatLabel) contextParts.push(flatLabel);
+    if (projectName) contextParts.push(projectName);
+
+    const title =
+      priority === 'high' ? '🔴 High-Priority Task Assigned' : '📋 New Task Assigned';
+
+    const details: string[] = [];
+    if (contextParts.length > 0) details.push(contextParts.join(' • '));
+    if (dueStr) details.push(`Due ${dueStr}`);
+    if (assignedByName) details.push(`By ${assignedByName}`);
+
+    const body =
+      details.length > 0
+        ? `You have been assigned "${taskTitle}" (${details.join(' | ')}).`
+        : `You have been assigned "${taskTitle}".`;
+
+    const route = `/my-tasks?taskId=${encodeURIComponent(String(task.id || ''))}`;
+
+    return this.sendToUsers({
+      userIds: cleanRecipients,
+      title,
+      body,
+      type: 'task_assigned',
+      taskId: task.id || null,
+      taskIds: task.id ? [task.id] : [],
+      projectId: task.project_id || task.project?.id || null,
+      flatId: task.flat_id || task.flat?.id || null,
+      route,
+      senderId: assignedByUserId || null,
+      senderName: assignedByName || null,
+      priority: 'high',
+      channelId: 'task_notifications',
+      metadata: {
+        task_title: taskTitle,
+        project_name: projectName || null,
+        flat_number: flatLabel || null,
+        priority,
+        due_date: task.due_date || null,
+        status: task.status || 'todo',
+      },
+    });
+  }
+
+  /**
+   * Lists persisted notifications for the authenticated user.
+   */
+  async getUserNotifications(
+    userId: string,
+    options?: { unreadOnly?: boolean; limit?: number },
+  ): Promise<{ notifications: UserNotification[]; unreadCount: number }> {
+    if (!this.userNotificationRepo || !userId) {
+      return { notifications: [], unreadCount: 0 };
+    }
+
+    const filter: Record<string, any> = { user_id: userId };
+    if (options?.unreadOnly) {
+      filter.is_read = false;
+    }
+
+    const limit = Math.min(Math.max(Number(options?.limit) || 50, 1), 100);
+
+    const [items, unreadCount] = await Promise.all([
+      this.userNotificationRepo
+        .find(filter)
+        .sort({ created_at: -1 })
+        .limit(limit)
+        .lean()
+        .exec(),
+      this.userNotificationRepo.countDocuments({ user_id: userId, is_read: false }),
+    ]);
+
+    return {
+      notifications: toCleanObjects<UserNotification>(items),
+      unreadCount,
+    };
+  }
+
+  async getUnreadCount(userId: string): Promise<{ unreadCount: number }> {
+    if (!this.userNotificationRepo || !userId) {
+      return { unreadCount: 0 };
+    }
+    const unreadCount = await this.userNotificationRepo.countDocuments({
+      user_id: userId,
+      is_read: false,
+    });
+    return { unreadCount };
+  }
+
+  async markAsRead(notificationId: string, userId: string): Promise<UserNotification> {
+    if (!this.userNotificationRepo) {
+      throw new NotFoundException('Notification not found');
+    }
+
+    const updated = await this.userNotificationRepo
+      .findOneAndUpdate(
+        { ...buildIdFilter(notificationId), user_id: userId },
+        { $set: { is_read: true, read_at: new Date() } },
+        { returnDocument: 'after' },
+      )
+      .lean()
+      .exec();
+
+    if (!updated) {
+      throw new NotFoundException('Notification not found');
+    }
+    return toCleanObject<UserNotification>(updated);
+  }
+
+  async markAllAsRead(userId: string): Promise<{ updatedCount: number }> {
+    if (!this.userNotificationRepo || !userId) {
+      return { updatedCount: 0 };
+    }
+    const res = await this.userNotificationRepo
+      .updateMany(
+        { user_id: userId, is_read: false },
+        { $set: { is_read: true, read_at: new Date() } },
+      )
+      .exec();
+
+    return { updatedCount: (res as any).modifiedCount ?? 0 };
   }
 
   /**
@@ -130,13 +497,33 @@ export class NotificationsService {
     }
   }
 
+  private formatShortDate(rawDate: any): string | null {
+    if (!rawDate) return null;
+    const d = new Date(rawDate);
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  }
+
   private async dispatchMulticast(
     title: string,
     body: string,
     tokens: string[],
     data?: Record<string, string>,
     priority: 'high' | 'normal' = 'normal',
-  ) {
+    channelId?: string,
+  ): Promise<MulticastDispatchResult> {
+    const cleanTokens = Array.from(
+      new Set((tokens || []).map(t => String(t || '').trim()).filter(Boolean)),
+    );
+    if (!cleanTokens.length) {
+      return { successCount: 0, failureCount: 0, invalidTokens: [] };
+    }
+
+    if (!admin.apps?.length) {
+      this.logger.warn('Firebase Admin SDK is not initialized; skipping FCM dispatch.');
+      return { successCount: 0, failureCount: cleanTokens.length, invalidTokens: [] };
+    }
+
     const stringData: Record<string, string> = {
       click_action: 'FLUTTER_NOTIFICATION_CLICK',
     };
@@ -145,6 +532,9 @@ export class NotificationsService {
         stringData[k] = v !== null && v !== undefined ? String(v) : '';
       }
     }
+
+    const effectiveChannelId =
+      channelId || (priority === 'high' ? 'critical_alerts' : 'daily_digest');
 
     const message: admin.messaging.MulticastMessage = {
       notification: {
@@ -156,7 +546,7 @@ export class NotificationsService {
         priority: priority === 'high' ? 'high' : 'normal',
         notification: {
           sound: 'default',
-          channelId: priority === 'high' ? 'critical_alerts' : 'daily_digest',
+          channelId: effectiveChannelId,
         },
       },
       apns: {
@@ -170,20 +560,53 @@ export class NotificationsService {
           },
         },
       },
-      tokens,
+      webpush: {
+        notification: {
+          title,
+          body,
+          icon: '/favicon.png',
+        },
+        fcmOptions: {
+          link: stringData.route ? `/#${stringData.route}` : '/#/projects',
+        },
+      },
+      tokens: cleanTokens,
     };
 
-    const response = await admin.messaging().sendEachForMulticast(message);
-    this.logger.log(
-      `Successfully sent ${response.successCount} messages. Failed: ${response.failureCount}`,
-    );
+    try {
+      const response = await admin.messaging().sendEachForMulticast(message);
+      this.logger.log(
+        `Successfully sent ${response.successCount} messages. Failed: ${response.failureCount}`,
+      );
 
-    if (response.failureCount > 0) {
-      response.responses.forEach((resp, idx) => {
-        if (!resp.success) {
-          this.logger.error(`Failed to send to token ${tokens[idx]}: ${resp.error}`);
-        }
-      });
+      const invalidTokens: string[] = [];
+      if (response.failureCount > 0) {
+        response.responses.forEach((resp, idx) => {
+          if (!resp.success) {
+            const errCode = (resp.error as any)?.code || '';
+            if (
+              errCode === 'messaging/registration-token-not-registered' ||
+              errCode === 'messaging/invalid-registration-token'
+            ) {
+              invalidTokens.push(cleanTokens[idx]);
+            }
+            this.logger.error(`Failed to send to token ${cleanTokens[idx]}: ${resp.error}`);
+          }
+        });
+      }
+
+      return {
+        successCount: response.successCount,
+        failureCount: response.failureCount,
+        invalidTokens,
+      };
+    } catch (error) {
+      this.logger.error('FCM multicast dispatch threw an error:', error);
+      return {
+        successCount: 0,
+        failureCount: cleanTokens.length,
+        invalidTokens: [],
+      };
     }
   }
 }

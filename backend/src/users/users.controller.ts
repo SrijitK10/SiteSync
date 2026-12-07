@@ -11,7 +11,12 @@ export class UsersController {
 
   @Patch('me/fcm-token')
   updateFcmToken(@Request() req: any, @Body('fcm_token') fcm_token: string) {
-    return this.usersService.updateFcmToken(req.user.id, fcm_token);
+    return this.usersService.updateFcmToken(req.user.userId || req.user.id, fcm_token);
+  }
+
+  @Delete('me/fcm-token')
+  removeFcmToken(@Request() req: any, @Body('fcm_token') fcm_token?: string) {
+    return this.usersService.removeFcmToken(req.user.userId || req.user.id, fcm_token);
   }
 
   @Patch('me/notification-preferences')

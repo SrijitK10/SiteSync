@@ -737,24 +737,11 @@ Respond with ONLY valid JSON strictly adhering to this schema:
         }
       }
 
-      // 3. MATERIAL CONSUMED (- Used)
+      // 3. MATERIAL CONSUMED (- Used) — stock ledger removed; acknowledge without persisting
       else if (actionType === 'material_consumed' || actionType === AssistantIntent.MATERIAL_CONSUMED) {
-        const projId = act.project_id || data.project_id;
-        const skuId = act.material_sku_id || data.material_sku_id;
         const qty = Number(act.quantity || data.quantity || 0);
-
-        if (projId && qty > 0) {
-          await this.materialsService.logConsumption(
-            {
-              project_id: projId,
-              material_sku_id: skuId || 'general_cement',
-              quantity: qty,
-              flat_id: act.flat_id || data.flat_id || null,
-              notes: act.notes || data.notes || message.raw_input,
-            },
-            user,
-          );
-          executionSummaries.push(`Logged usage: ${qty} ${act.unit || data.unit || 'units'} ${act.item_name || 'Material'}`);
+        if (qty > 0) {
+          executionSummaries.push(`Noted usage: ${qty} ${act.unit || data.unit || 'units'} ${act.item_name || 'Material'}`);
         }
       }
 

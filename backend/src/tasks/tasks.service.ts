@@ -93,7 +93,7 @@ export class TasksService {
         ? this.projectsRepository.find(buildIdsFilter(Array.from(projectIds))).select('id name location').lean().exec()
         : [],
       flatIds.size > 0
-        ? this.flatsRepository.find(buildIdsFilter(Array.from(flatIds))).select('id flat_number is_completed').lean().exec()
+        ? this.flatsRepository.find(buildIdsFilter(Array.from(flatIds))).select('id flat_number area_type is_completed').lean().exec()
         : [],
       userIds.size > 0
         ? this.usersRepository.find(buildIdsFilter(Array.from(userIds))).select('id name phone email role').lean().exec()
@@ -143,6 +143,123 @@ export class TasksService {
     });
   }
 
+  private extractUserIdsFromArray(raw: any): string[] {
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((u: any) => (typeof u === 'string' ? u : u?.id || u?._id))
+      .filter(Boolean)
+      .map((id: any) => String(id).trim())
+      .filter(Boolean);
+  }
+
+  private resolveAssigneesFromDto(dto: any): {
+    hasAssigneeUpdate: boolean;
+    assignedTo: string | null;
+    assignedUserIds: string[];
+  } {
+    const hasArrayField =
+      dto.assignedUserIds !== undefined ||
+      dto.assigned_user_ids !== undefined ||
+      dto.assignedUsers !== undefined;
+    const hasSingleField =
+      dto.userId !== undefined ||
+      dto.assignedTo !== undefined ||
+      dto.assigned_to !== undefined ||
+      dto.assignee !== undefined;
+
+    if (!hasArrayField && !hasSingleField) {
+      return { hasAssigneeUpdate: false, assignedTo: null, assignedUserIds: [] };
+    }
+
+    let assignedUserIds: string[] = [];
+    if (dto.assignedUserIds !== undefined) {
+      assignedUserIds = this.extractUserIdsFromArray(dto.assignedUserIds);
+    } else if (dto.assigned_user_ids !== undefined) {
+      assignedUserIds = this.extractUserIdsFromArray(dto.assigned_user_ids);
+    } else if (dto.assignedUsers !== undefined) {
+      assignedUserIds = this.extractUserIdsFromArray(dto.assignedUsers);
+    }
+
+    const rawSingle =
+      dto.userId ?? dto.assignedTo ?? dto.assigned_to ?? dto.assignee?.id ?? dto.assignee?._id;
+    let assignedTo = rawSingle ? String(rawSingle).trim() : null;
+
+    if (assignedTo && !assignedUserIds.includes(assignedTo)) {
+      assignedUserIds.push(assignedTo);
+    }
+    if (!assignedTo && assignedUserIds.length > 0) {
+      assignedTo = assignedUserIds[0];
+    }
+
+    assignedUserIds = Array.from(new Set(assignedUserIds));
+    return { hasAssigneeUpdate: true, assignedTo, assignedUserIds };
+  }
+
+  private collectTaskAssigneeIds(task: any): string[] {
+    const ids = new Set<string>();
+    if (task?.assigned_to) {
+      ids.add(String(task.assigned_to).trim());
+    }
+    if (Array.isArray(task?.assigned_user_ids)) {
+      for (const uid of task.assigned_user_ids) {
+        if (uid) ids.add(String(uid).trim());
+      }
+    }
+    return Array.from(ids).filter(Boolean);
+  }
+
+  private async resolveActorName(actorUserId?: string | null): Promise<string | null> {
+    if (!actorUserId) return null;
+    try {
+      const users = await this.usersRepository
+        .find(buildIdFilter(actorUserId))
+        .select('id name')
+        .lean()
+        .exec();
+      const actor = users?.[0];
+      return actor?.name ? String(actor.name) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async notifyAssignedUsers(
+    populatedTask: any,
+    recipientUserIds: string[],
+    actorUserId?: string,
+    actorName?: string | null,
+  ): Promise<string[]> {
+    const targets = Array.from(
+      new Set((recipientUserIds || []).map(id => String(id || '').trim()).filter(Boolean)),
+    ).filter(uid => !actorUserId || uid !== actorUserId);
+
+    if (!targets.length) return [];
+
+    const resolvedActorName = actorName ?? (await this.resolveActorName(actorUserId));
+
+    if (typeof (this.notificationsService as any).sendTaskAssignmentNotification === 'function') {
+      await this.notificationsService.sendTaskAssignmentNotification({
+        task: populatedTask,
+        recipientUserIds: targets,
+        assignedByUserId: actorUserId || null,
+        assignedByName: resolvedActorName,
+      });
+    } else if (typeof (this.notificationsService as any).sendToUsers === 'function') {
+      await this.notificationsService.sendToUsers({
+        userIds: targets,
+        title: '📋 New Task Assigned',
+        body: `You have been assigned "${populatedTask.title || 'a task'}".`,
+        type: 'task_assigned',
+        taskId: populatedTask.id,
+        projectId: populatedTask.project_id,
+        flatId: populatedTask.flat_id,
+        route: `/my-tasks?taskId=${encodeURIComponent(String(populatedTask.id || ''))}`,
+      });
+    }
+
+    return targets;
+  }
+
   async create(createTaskDto: any, userId?: string): Promise<Task> {
     const syncId = createTaskDto.client_sync_id || createTaskDto.clientSyncId;
     if (syncId) {
@@ -157,23 +274,7 @@ export class TasksService {
     const flatId = createTaskDto.flatId || createTaskDto.flat?.id || null;
 
     // Resolve assigned user(s)
-    let assignedUserIds: string[] = [];
-    if (Array.isArray(createTaskDto.assignedUserIds)) {
-      assignedUserIds = createTaskDto.assignedUserIds.map((u: any) => typeof u === 'string' ? u : u?.id).filter(Boolean);
-    } else if (Array.isArray(createTaskDto.assigned_user_ids)) {
-      assignedUserIds = createTaskDto.assigned_user_ids.map((u: any) => typeof u === 'string' ? u : u?.id).filter(Boolean);
-    } else if (Array.isArray(createTaskDto.assignedUsers)) {
-      assignedUserIds = createTaskDto.assignedUsers.map((u: any) => typeof u === 'string' ? u : u?.id).filter(Boolean);
-    }
-
-    let assignedTo = createTaskDto.userId || createTaskDto.assignedTo || createTaskDto.assigned_to || createTaskDto.assignee?.id || null;
-    if (assignedTo && !assignedUserIds.includes(assignedTo)) {
-      assignedUserIds.push(assignedTo);
-    }
-    if (!assignedTo && assignedUserIds.length > 0) {
-      assignedTo = assignedUserIds[0];
-    }
-    assignedUserIds = Array.from(new Set(assignedUserIds));
+    const { assignedTo, assignedUserIds } = this.resolveAssigneesFromDto(createTaskDto);
 
     const milestoneId = createTaskDto.milestoneId || createTaskDto.milestone_id || null;
     const milestoneName = createTaskDto.milestoneName || createTaskDto.milestone_name || null;
@@ -248,19 +349,33 @@ export class TasksService {
     // Asynchronously update translations
     this.translateTaskAndSave(taskId, createTaskDto.title, createTaskDto.description);
 
-    // Fire and forget notifications
-    if (userId) {
-      this.notificationsService.sendNotification(
-        'New Task Created',
-        `${result.title || 'A new task'} has been created.`,
-        ['super_admin', 'admin', 'site_manager', 'viewer'],
+    const [populated] = await this.populateTasks([result]);
+
+    // Notify specifically assigned user(s)
+    let notifiedAssigneeIds: string[] = [];
+    if (assignedUserIds.length > 0) {
+      notifiedAssigneeIds = await this.notifyAssignedUsers(
+        populated,
+        assignedUserIds,
         userId,
-        { route: `/projects/${projectId || ''}` },
-        projectId,
+        populated?.createdBy?.name || null,
       );
     }
 
-    return (await this.populateTasks([result]))[0];
+    // Fire and forget general creation notification to non-assignee stakeholders
+    if (userId) {
+      this.notificationsService.sendNotification(
+        'New Task Created',
+        `${populated.title || 'A new task'} has been created.`,
+        ['super_admin', 'admin', 'site_manager', 'viewer'],
+        userId,
+        { route: `/projects/${projectId || ''}`, taskId: populated.id },
+        projectId,
+        notifiedAssigneeIds,
+      );
+    }
+
+    return populated;
   }
 
   async findAllByProject(
@@ -384,6 +499,8 @@ export class TasksService {
       }
     }
 
+    const previousAssigneeIds = new Set(this.collectTaskAssigneeIds(existing));
+
     const updateFields: any = { ...updateTaskDto };
 
     if (updateTaskDto.projectId) {
@@ -394,25 +511,16 @@ export class TasksService {
       updateFields.flat_id = updateTaskDto.flatId;
       delete updateFields.flatId;
     }
-    if (updateTaskDto.assignedUserIds !== undefined || updateTaskDto.assigned_user_ids !== undefined) {
-      const raw = updateTaskDto.assignedUserIds ?? updateTaskDto.assigned_user_ids;
-      const ids = Array.isArray(raw)
-        ? Array.from(new Set(raw.map((u: any) => typeof u === 'string' ? u : u?.id).filter(Boolean)))
-        : [];
-      updateFields.assigned_user_ids = ids;
-      if (ids.length > 0 && !updateFields.assigned_to) {
-        updateFields.assigned_to = ids[0];
-      } else if (ids.length === 0) {
-        updateFields.assigned_to = null;
-      }
+
+    const assigneeResolution = this.resolveAssigneesFromDto(updateTaskDto);
+    if (assigneeResolution.hasAssigneeUpdate) {
+      updateFields.assigned_to = assigneeResolution.assignedTo;
+      updateFields.assigned_user_ids = assigneeResolution.assignedUserIds;
       delete updateFields.assignedUserIds;
-      delete updateFields.assigned_user_ids;
-    } else if (updateTaskDto.userId !== undefined || updateTaskDto.assignedTo !== undefined) {
-      const target = updateTaskDto.userId ?? updateTaskDto.assignedTo;
-      updateFields.assigned_to = target || null;
-      updateFields.assigned_user_ids = target ? [target] : [];
+      delete updateFields.assignedUsers;
       delete updateFields.userId;
       delete updateFields.assignedTo;
+      delete updateFields.assignee;
     }
     if (updateTaskDto.milestoneId !== undefined) {
       updateFields.milestone_id = updateTaskDto.milestoneId;
@@ -484,6 +592,17 @@ export class TasksService {
     }
 
     const [populated] = await this.populateTasks([updatedTask]);
+
+    // Notify any newly assigned user(s)
+    if (assigneeResolution.hasAssigneeUpdate) {
+      const currentAssigneeIds = this.collectTaskAssigneeIds(updatedTask);
+      const newlyAssignedIds = currentAssigneeIds.filter(
+        uid => !previousAssigneeIds.has(uid),
+      );
+      if (newlyAssignedIds.length > 0) {
+        await this.notifyAssignedUsers(populated, newlyAssignedIds, userId);
+      }
+    }
 
     if (updateTaskDto.status === 'completed' && userId) {
       const taskTitle = populated.title || 'A task';
@@ -726,6 +845,8 @@ export class TasksService {
         completed_at: null,
       }));
 
+      const { assignedTo, assignedUserIds } = this.resolveAssigneesFromDto(item);
+
       newDocs.push({
         id: taskId,
         title: item.title,
@@ -734,7 +855,8 @@ export class TasksService {
         due_date: item.dueDate || item.due_date || null,
         project_id: item.projectId || item.project_id,
         flat_id: item.flatId || item.flat_id || null,
-        assigned_to: item.assignedTo || item.assigned_to || null,
+        assigned_to: assignedTo,
+        assigned_user_ids: assignedUserIds,
         created_by: userId || null,
         completed_by: null,
         completed_at: null,
@@ -752,7 +874,21 @@ export class TasksService {
     }
 
     const inserted = await this.tasksRepository.insertMany(newDocs);
-    return this.populateTasks(inserted);
+    const populatedTasks = await this.populateTasks(inserted);
+
+    for (const popTask of populatedTasks) {
+      const assignees = this.collectTaskAssigneeIds(popTask);
+      if (assignees.length > 0) {
+        await this.notifyAssignedUsers(
+          popTask,
+          assignees,
+          userId,
+          popTask?.createdBy?.name || null,
+        );
+      }
+    }
+
+    return populatedTasks;
   }
 
   // ── Task Attachments ──

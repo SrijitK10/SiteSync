@@ -8,9 +8,7 @@ import { Task } from '../tasks/entities/task.entity';
 import { Attendance } from '../attendance/entities/attendance.entity';
 import { TaskAttachment } from '../tasks/entities/task-attachment.entity';
 import { ProjectImage } from '../projects/entities/project-image.entity';
-import { SiteInventory } from '../materials/entities/site-inventory.entity';
 import { MaterialRequest } from '../materials/entities/material-request.entity';
-import { MaterialInvoice } from '../materials/entities/material-invoice.entity';
 import { NotificationsService } from './notifications.service';
 
 describe('DailyDigestService', () => {
@@ -107,15 +105,7 @@ describe('DailyDigestService', () => {
           useValue: { countDocuments: jest.fn().mockResolvedValue(2) },
         },
         {
-          provide: getModelToken(SiteInventory.name),
-          useValue: createFindMock([]),
-        },
-        {
           provide: getModelToken(MaterialRequest.name),
-          useValue: createFindMock([]),
-        },
-        {
-          provide: getModelToken(MaterialInvoice.name),
           useValue: createFindMock([]),
         },
         {

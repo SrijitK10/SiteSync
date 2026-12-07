@@ -9,15 +9,14 @@ import { Task, TaskDocument, TaskStatus } from '../tasks/entities/task.entity';
 import { Attendance, AttendanceDocument } from '../attendance/entities/attendance.entity';
 import { TaskAttachment, TaskAttachmentDocument } from '../tasks/entities/task-attachment.entity';
 import { ProjectImage, ProjectImageDocument } from '../projects/entities/project-image.entity';
-import { SiteInventory, SiteInventoryDocument } from '../materials/entities/site-inventory.entity';
 import { MaterialRequest, MaterialRequestDocument, MaterialRequestStatus } from '../materials/entities/material-request.entity';
-import { MaterialInvoice, MaterialInvoiceDocument, InvoiceOcrStatus } from '../materials/entities/material-invoice.entity';
 import { NotificationsService } from './notifications.service';
 import { toCleanObject } from '../common/mongo-id.util';
 
 @Injectable()
 export class DailyDigestService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DailyDigestService.name);
+  private initialTimerHandle: NodeJS.Timeout | null = null;
   private timerHandle: NodeJS.Timeout | null = null;
 
   constructor(
@@ -33,21 +32,25 @@ export class DailyDigestService implements OnModuleInit, OnModuleDestroy {
     private readonly attachmentRepo: Model<TaskAttachmentDocument>,
     @InjectModel(ProjectImage.name)
     private readonly projectImageRepo: Model<ProjectImageDocument>,
-    @InjectModel(SiteInventory.name)
-    private readonly inventoryRepo: Model<SiteInventoryDocument>,
     @InjectModel(MaterialRequest.name)
     private readonly requestRepo: Model<MaterialRequestDocument>,
-    @InjectModel(MaterialInvoice.name)
-    private readonly invoiceRepo: Model<MaterialInvoiceDocument>,
     private readonly notificationsService: NotificationsService,
     private readonly configService: ConfigService,
   ) {}
 
   onModuleInit() {
+    if (process.env.VERCEL) {
+      this.logger.log('Skipping in-process daily digest timer on Vercel (handled by Vercel Schedules).');
+      return;
+    }
     this.scheduleEveningDigest();
   }
 
   onModuleDestroy() {
+    if (this.initialTimerHandle) {
+      clearTimeout(this.initialTimerHandle);
+      this.initialTimerHandle = null;
+    }
     if (this.timerHandle) {
       clearInterval(this.timerHandle);
       this.timerHandle = null;
@@ -71,7 +74,7 @@ export class DailyDigestService implements OnModuleInit, OnModuleDestroy {
     const firstDelay = calculateDelayUntil8PMIST();
     this.logger.log(`Daily 8:00 PM AI Digest scheduled. Next run in ${Math.round(firstDelay / 1000 / 60)} minutes.`);
 
-    setTimeout(() => {
+    this.initialTimerHandle = setTimeout(() => {
       this.generateAndDispatchDigest().catch(err =>
         this.logger.error('Error during scheduled 8 PM digest run', err),
       );
@@ -191,35 +194,10 @@ export class DailyDigestService implements OnModuleInit, OnModuleDestroy {
       .lean()
       .exec();
 
-    // 7. Critical Red Stock
-    const criticalStockItems = await this.inventoryRepo
-      .find({
-        project_id: { $in: activeProjectIds },
-        $expr: { $lte: ['$current_qty', '$low_stock_threshold'] },
-      })
-      .lean()
-      .exec();
-
-    // 8. Flagged Invoices
-    const flaggedInvoices = await this.invoiceRepo
-      .find({
-        project_id: { $in: activeProjectIds },
-        ocr_status: InvoiceOcrStatus.MISMATCH_FLAGGED,
-      })
-      .select('id project_id mismatch_note')
-      .lean()
-      .exec();
-
-    // Construct site summaries & compile risk strings
+    // 7. Construct site summaries & compile risk strings
     const topRisks: string[] = [];
     if (openBlockerTasks.length > 0) {
       topRisks.push(`${openBlockerTasks.length} task blockers requiring site inspection`);
-    }
-    if (criticalStockItems.length > 0) {
-      topRisks.push(`${criticalStockItems.length} inventory items at or below low stock threshold`);
-    }
-    if (flaggedInvoices.length > 0) {
-      topRisks.push(`${flaggedInvoices.length} delivery challans flagged with PO rate discrepancies`);
     }
     if (pendingRequests.length > 0) {
       topRisks.push(`${pendingRequests.length} purchase requisitions waiting for approval`);
@@ -230,10 +208,8 @@ export class DailyDigestService implements OnModuleInit, OnModuleDestroy {
 
     const siteSummaries = activeProjects.map(p => {
       const siteBlockers = openBlockerTasks.filter(b => b.project_id === p.id).length;
-      const siteShortages = criticalStockItems.filter(s => s.project_id === p.id).length;
       const risks: string[] = [];
       if (siteBlockers > 0) risks.push(`${siteBlockers} blockers`);
-      if (siteShortages > 0) risks.push(`${siteShortages} low-stock SKUs`);
 
       return {
         project_id: p.id,

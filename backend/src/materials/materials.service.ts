@@ -10,23 +10,6 @@ import {
 } from './entities/material-request.entity';
 import { Vendor, VendorDocument } from './entities/vendor.entity';
 import { MaterialCatalog, MaterialCatalogDocument } from './entities/material-catalog.entity';
-import { SiteInventory, SiteInventoryDocument } from './entities/site-inventory.entity';
-import {
-  InventoryTransaction,
-  InventoryTransactionDocument,
-  InventoryTransactionType,
-} from './entities/inventory-transaction.entity';
-import {
-  MaterialInvoice,
-  MaterialInvoiceDocument,
-  InvoiceOcrStatus,
-  InvoicePaymentStatus,
-} from './entities/material-invoice.entity';
-import {
-  MaterialTransfer,
-  MaterialTransferDocument,
-  TransferStatus,
-} from './entities/material-transfer.entity';
 import { PoPdfService } from './po-pdf.service';
 import { Project, ProjectDocument } from '../projects/entities/project.entity';
 import { Flat, FlatDocument } from '../flats/entities/flat.entity';
@@ -46,14 +29,6 @@ export class MaterialsService {
     private vendorsRepo: Model<VendorDocument>,
     @InjectModel(MaterialCatalog.name)
     private catalogRepo: Model<MaterialCatalogDocument>,
-    @InjectModel(SiteInventory.name)
-    private siteInventoryRepo: Model<SiteInventoryDocument>,
-    @InjectModel(InventoryTransaction.name)
-    private inventoryTransactionsRepo: Model<InventoryTransactionDocument>,
-    @InjectModel(MaterialInvoice.name)
-    private invoicesRepo: Model<MaterialInvoiceDocument>,
-    @InjectModel(MaterialTransfer.name)
-    private transfersRepo: Model<MaterialTransferDocument>,
     @InjectModel(Project.name)
     private projectsRepo: Model<ProjectDocument>,
     @InjectModel(Flat.name)
@@ -278,8 +253,6 @@ export class MaterialsService {
     isNew: boolean;
     confidence: number;
     reasoning: string;
-    currentSiteStock: number;
-    stockStatus: string;
   }> {
     const parsed = this.parseMaterialInput(rawText);
     const searchTarget = (parsed.cleanedName || rawText || '').trim();
@@ -372,28 +345,6 @@ export class MaterialsService {
       highestScore = 90;
     }
 
-    let currentSiteStock = 0;
-    let stockStatus = 'out_of_stock';
-
-    if (projectId && finalSku) {
-      const siteInv = await this.siteInventoryRepo
-        .findOne({ project_id: projectId, material_sku_id: finalSku.id })
-        .lean()
-        .exec();
-
-      if (siteInv) {
-        currentSiteStock = Number(siteInv.current_qty) || 0;
-        const threshold = Number(siteInv.low_stock_threshold) || 10;
-        if (currentSiteStock <= 0) {
-          stockStatus = 'out_of_stock';
-        } else if (currentSiteStock <= threshold) {
-          stockStatus = 'low_stock';
-        } else {
-          stockStatus = 'healthy';
-        }
-      }
-    }
-
     return {
       sku: finalSku,
       extractedQuantity: parsed.extractedQty,
@@ -402,8 +353,6 @@ export class MaterialsService {
       isNew,
       confidence: Math.round(highestScore) / 100,
       reasoning: matchReason,
-      currentSiteStock,
-      stockStatus,
     };
   }
 
@@ -496,43 +445,6 @@ export class MaterialsService {
       }
     }
 
-    // ── Agent 4: Cross-Site Stock Arbitrage ──
-    let arbitrageSuggestion: any = null;
-    if (skuId && projectId) {
-      try {
-        const siblingInventories = await this.siteInventoryRepo
-          .find({
-            project_id: { $ne: projectId },
-            material_sku_id: skuId,
-          })
-          .lean()
-          .exec();
-
-        for (const sibInv of siblingInventories) {
-          const threshold = sibInv.low_stock_threshold || 10;
-          if (sibInv.current_qty > threshold * 2) {
-            const surplus = sibInv.current_qty - threshold * 2;
-            const sibProject = await this.projectsRepo.findOne(buildIdFilter(sibInv.project_id)).select('id name location').lean().exec();
-            if (sibProject) {
-              const reqQty = Number(quantity) || 1;
-              arbitrageSuggestion = {
-                sibling_project_id: sibProject.id,
-                sibling_project_name: sibProject.name || 'Sibling Site',
-                available_qty: sibInv.current_qty,
-                surplus_qty: surplus,
-                unit: unit || 'units',
-                distance_km: 12.5,
-                recommendation: `Transfer ${Math.min(reqQty, surplus)} ${unit || 'units'} from ${sibProject.name} (Surplus: ${surplus}) instead of ordering new stock.`,
-              };
-              break;
-            }
-          }
-        }
-      } catch (err) {
-        this.logger.warn('Failed to calculate stock arbitrage', err);
-      }
-    }
-
     const request = new this.requestsRepo({
       id,
       project_id: projectId,
@@ -550,7 +462,6 @@ export class MaterialsService {
       status: MaterialRequestStatus.PENDING,
       required_by: dto.requiredBy || dto.required_by ? new Date(dto.requiredBy || dto.required_by) : null,
       notes: dto.notes || null,
-      arbitrage_suggestion: arbitrageSuggestion,
       requested_by: user.id,
       approved_by: null,
       delivered_by: null,
@@ -616,6 +527,24 @@ export class MaterialsService {
     return populated;
   }
 
+  private hasUploadedInvoice(
+    request: Pick<MaterialRequest, 'receipt_url' | 'receipt_file_data'>,
+  ): boolean {
+    return (
+      Boolean(request.receipt_url && request.receipt_url.trim().length > 0) ||
+      Boolean(request.receipt_file_data)
+    );
+  }
+
+  private isOrderLocked(
+    request: Pick<MaterialRequest, 'status' | 'receipt_url' | 'receipt_file_data'>,
+  ): boolean {
+    return (
+      request.status === MaterialRequestStatus.DELIVERED &&
+      this.hasUploadedInvoice(request)
+    );
+  }
+
   async updateRequestStatus(
     id: string,
     status: MaterialRequestStatus | string,
@@ -624,6 +553,11 @@ export class MaterialsService {
   ): Promise<MaterialRequest> {
     const request = await this.requestsRepo.findOne(buildIdFilter(id));
     if (!request) throw new NotFoundException('Material request not found');
+    if (this.isOrderLocked(request)) {
+      throw new BadRequestException(
+        'Order status cannot be changed after delivery is recorded and the invoice is uploaded.',
+      );
+    }
 
     const update: any = { status };
     if (status === MaterialRequestStatus.APPROVED) {
@@ -632,6 +566,9 @@ export class MaterialsService {
         update.po_number = `PO-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
       }
       update.po_pdf_url = `/materials/requests/${id}/po-pdf`;
+    } else if (status === MaterialRequestStatus.DELIVERED) {
+      update.delivered_by = user.id;
+      update.delivered_at = request.delivered_at || new Date();
     }
     if (notes) {
       update.notes = notes;
@@ -654,6 +591,11 @@ export class MaterialsService {
   ): Promise<MaterialRequest> {
     const request = await this.requestsRepo.findOne(buildIdFilter(id));
     if (!request) throw new NotFoundException('Material request not found');
+    if (this.isOrderLocked(request)) {
+      throw new BadRequestException(
+        'Delivery and invoice have already been recorded for this order.',
+      );
+    }
 
     if (user.role === 'viewer') {
       let isAllowed = request.requested_by === user.id;
@@ -687,7 +629,7 @@ export class MaterialsService {
       }
     }
 
-    // ── AI Material Agent: Automatic Site Stock Update on Delivery ──
+    // ── AI Material Agent: SKU Resolution on Delivery ──
     let rawReqSkuId = request.material_sku_id;
     let skuId = rawReqSkuId ? rawReqSkuId.toString().replace(/^virtual_/, '') : undefined;
     if (!skuId && request.item_name) {
@@ -707,36 +649,6 @@ export class MaterialsService {
       }
     } else if (skuId) {
       request.material_sku_id = skuId;
-    }
-
-    if (skuId && request.project_id) {
-      const qtyReceived = Number(request.quantity) || 1;
-      await this.siteInventoryRepo
-        .findOneAndUpdate(
-          { project_id: request.project_id, material_sku_id: skuId },
-          {
-            $inc: { current_qty: qtyReceived },
-            $setOnInsert: { id: randomUUID(), low_stock_threshold: 10 },
-            $set: { updated_at: new Date() },
-          },
-          { upsert: true, new: true },
-        )
-        .lean()
-        .exec();
-
-      await new this.inventoryTransactionsRepo({
-        id: randomUUID(),
-        project_id: request.project_id,
-        material_sku_id: skuId,
-        type: InventoryTransactionType.RECEIVED,
-        qty_delta: qtyReceived,
-        linked_request_id: request.id,
-        linked_task_id: request.task_id || null,
-        linked_flat_id: request.flat_id || null,
-        logged_by: user.id,
-        notes: `AI agent auto-updated site stock upon delivery confirmation: ${request.item_name} (+${qtyReceived} ${request.unit})`,
-        client_sync_id: randomUUID(),
-      }).save();
     }
 
     const saved = await request.save();
@@ -1015,832 +927,5 @@ export class MaterialsService {
   async deleteCatalogItem(id: string): Promise<void> {
     const res = await this.catalogRepo.findOneAndDelete(buildIdFilter(id)).exec();
     if (!res) throw new NotFoundException('Catalog item not found');
-  }
-
-  async getGlobalInventoryOverview(): Promise<any> {
-    const [allCatalog, allStock, allProjects, allRequests] = await Promise.all([
-      this.catalogRepo.find({ is_active: true }).lean().exec(),
-      this.siteInventoryRepo.find().lean().exec(),
-      this.projectsRepo.find({ status: { $ne: 'archived' } }).select('id name location').lean().exec(),
-      this.requestsRepo.find().lean().exec(),
-    ]);
-
-    const catalogMap = new Map<string, any>();
-    for (const c of allCatalog) {
-      const clean = toCleanObject<any>(c);
-      catalogMap.set(clean.id, clean);
-      if (c._id) catalogMap.set(c._id.toString(), clean);
-    }
-
-    let totalValuation = 0;
-    let criticalLowStockCount = 0;
-    let outOfStockCount = 0;
-    let totalStockItems = 0;
-
-    const projectRollupMap = new Map<string, {
-      project_id: string;
-      project_name: string;
-      location?: string;
-      total_items: number;
-      total_valuation: number;
-      healthy_count: number;
-      low_stock_count: number;
-      out_of_stock_count: number;
-    }>();
-
-    for (const p of allProjects) {
-      const cleanP = toCleanObject<any>(p);
-      projectRollupMap.set(cleanP.id, {
-        project_id: cleanP.id,
-        project_name: cleanP.name || 'Unnamed Site',
-        location: cleanP.location,
-        total_items: 0,
-        total_valuation: 0,
-        healthy_count: 0,
-        low_stock_count: 0,
-        out_of_stock_count: 0,
-      });
-    }
-
-    for (const s of allStock) {
-      const cleanS = toCleanObject<any>(s);
-      const sku = catalogMap.get(cleanS.material_sku_id);
-      const currentQty = Number(cleanS.current_qty) || 0;
-      const rate = Number(sku?.standard_rate_inr) || 0;
-      const threshold = Number(cleanS.low_stock_threshold) || 10;
-      const itemValuation = currentQty * rate;
-
-      totalValuation += itemValuation;
-      totalStockItems++;
-
-      let status = 'healthy';
-      if (currentQty <= 0) {
-        status = 'out_of_stock';
-        outOfStockCount++;
-      } else if (currentQty <= threshold) {
-        status = 'low_stock';
-        criticalLowStockCount++;
-      }
-
-      const pRollup = projectRollupMap.get(cleanS.project_id);
-      if (pRollup) {
-        pRollup.total_items++;
-        pRollup.total_valuation += itemValuation;
-        if (status === 'healthy') pRollup.healthy_count++;
-        if (status === 'low_stock') pRollup.low_stock_count++;
-        if (status === 'out_of_stock') pRollup.out_of_stock_count++;
-      }
-    }
-
-    const categoryBreakdown: Record<string, { count: number; total_qty: number; valuation: number }> = {};
-    for (const s of allStock) {
-      const cleanS = toCleanObject<any>(s);
-      const sku = catalogMap.get(cleanS.material_sku_id);
-      const category = sku?.category || 'General';
-      const currentQty = Number(cleanS.current_qty) || 0;
-      const rate = Number(sku?.standard_rate_inr) || 0;
-
-      if (!categoryBreakdown[category]) {
-        categoryBreakdown[category] = { count: 0, total_qty: 0, valuation: 0 };
-      }
-      categoryBreakdown[category].count++;
-      categoryBreakdown[category].total_qty += currentQty;
-      categoryBreakdown[category].valuation += (currentQty * rate);
-    }
-
-    const pendingOrdersCount = allRequests.filter((r) => r.status === 'pending').length;
-    const approvedOrdersCount = allRequests.filter((r) => r.status === 'approved').length;
-    const deliveredOrdersCount = allRequests.filter((r) => r.status === 'delivered').length;
-
-    return {
-      total_catalog_skus: allCatalog.length,
-      total_stock_positions: totalStockItems,
-      total_valuation_inr: Math.round(totalValuation),
-      critical_low_stock_count: criticalLowStockCount,
-      out_of_stock_count: outOfStockCount,
-      pending_orders_count: pendingOrdersCount,
-      approved_orders_count: approvedOrdersCount,
-      delivered_orders_count: deliveredOrdersCount,
-      project_rollups: Array.from(projectRollupMap.values()),
-      category_breakdown: categoryBreakdown,
-    };
-  }
-
-  // ── Site Inventory & Traffic-Light Stock ──
-
-  async getSiteInventory(projectId: string): Promise<any[]> {
-    const [allCatalog, siteStock] = await Promise.all([
-      this.catalogRepo.find({ is_active: true }).lean().exec(),
-      this.siteInventoryRepo.find({ project_id: projectId }).lean().exec(),
-    ]);
-
-    const stockMap = new Map<string, any>();
-    for (const s of siteStock) {
-      if (s.material_sku_id) {
-        stockMap.set(s.material_sku_id, s);
-      }
-    }
-
-    const cleanCatalog = toCleanObjects(allCatalog);
-    const catalogSkuIds = new Set<string>();
-
-    const results = cleanCatalog.map((sku) => {
-      catalogSkuIds.add(sku.id);
-      const stock = stockMap.get(sku.id);
-      const currentQty = stock ? Number(stock.current_qty || 0) : 0;
-      const threshold = stock ? Number(stock.low_stock_threshold ?? 10) : 10;
-
-      let trafficStatus = 'healthy';
-      if (currentQty <= 0) {
-        trafficStatus = 'out_of_stock';
-      } else if (currentQty <= threshold) {
-        trafficStatus = 'low_stock';
-      }
-
-      return {
-        id: stock?.id || `virtual_${sku.id}`,
-        project_id: projectId,
-        material_sku_id: sku.id,
-        current_qty: currentQty,
-        low_stock_threshold: threshold,
-        traffic_status: trafficStatus,
-        sku: sku,
-        updated_at: stock?.updated_at || sku.updated_at || new Date(),
-      };
-    });
-
-    for (const s of siteStock) {
-      if (s.material_sku_id && !catalogSkuIds.has(s.material_sku_id)) {
-        const cleanS = toCleanObject(s);
-        const currentQty = Number(cleanS.current_qty || 0);
-        const threshold = Number(cleanS.low_stock_threshold ?? 10);
-        let trafficStatus = 'healthy';
-        if (currentQty <= 0) {
-          trafficStatus = 'out_of_stock';
-        } else if (currentQty <= threshold) {
-          trafficStatus = 'low_stock';
-        }
-        results.push({
-          id: cleanS.id,
-          project_id: projectId,
-          material_sku_id: cleanS.material_sku_id,
-          current_qty: currentQty,
-          low_stock_threshold: threshold,
-          traffic_status: trafficStatus,
-          sku: {
-            id: cleanS.material_sku_id,
-            name: cleanS.material_sku_id,
-            category: 'General Supplies',
-            default_unit: 'units',
-            icon_key: 'category',
-          },
-          updated_at: cleanS.updated_at || new Date(),
-        });
-      }
-    }
-
-    return results;
-  }
-
-  async updateInventoryThreshold(id: string, lowStockThreshold: number): Promise<SiteInventory> {
-    const updated = await this.siteInventoryRepo
-      .findOneAndUpdate(buildIdFilter(id), { $set: { low_stock_threshold: lowStockThreshold } }, { new: true })
-      .lean()
-      .exec();
-    if (!updated) throw new NotFoundException('Inventory record not found');
-    return toCleanObject<SiteInventory>(updated);
-  }
-
-  async adjustSiteInventory(
-    dto: { projectId: string; materialSkuId: string; currentQty?: number; lowStockThreshold?: number },
-    user?: { id: string; name?: string },
-  ): Promise<SiteInventory> {
-    const cleanSkuId = (dto.materialSkuId || '').toString().replace(/^virtual_/, '');
-    const filter = { project_id: dto.projectId, material_sku_id: cleanSkuId };
-    const update: any = { updated_at: new Date() };
-    if (dto.currentQty !== undefined) update.current_qty = Math.max(0, Number(dto.currentQty));
-    if (dto.lowStockThreshold !== undefined) update.low_stock_threshold = Math.max(0, Number(dto.lowStockThreshold));
-
-    const inventory = await this.siteInventoryRepo
-      .findOneAndUpdate(
-        filter,
-        {
-          $set: update,
-          $setOnInsert: { id: randomUUID(), low_stock_threshold: dto.lowStockThreshold ?? 10 },
-        },
-        { upsert: true, new: true },
-      )
-      .lean()
-      .exec();
-
-    return toCleanObject<SiteInventory>(inventory);
-  }
-
-  // ── 2-Photo Gate Check Delivery Receiving ──
-
-  async receiveDelivery(
-    dto: any,
-    user: { id: string; name?: string; role?: string },
-  ): Promise<any> {
-    const clientSyncId = dto.client_sync_id || dto.clientSyncId;
-    if (clientSyncId) {
-      const existing = await this.invoicesRepo.findOne({ client_sync_id: clientSyncId }).lean().exec();
-      if (existing) {
-        return { invoice: toCleanObject(existing), status: 'already_processed' };
-      }
-    }
-
-    let projectId = dto.project_id || dto.projectId;
-    let materialSkuId = (dto.material_sku_id || dto.materialSkuId || '').toString().replace(/^virtual_/, '') || undefined;
-    const requestId = dto.request_id || dto.requestId || dto.material_request_id;
-    const qtyReceived = Number(dto.qty_received ?? dto.qtyReceived ?? dto.quantity ?? 0);
-    const qtyDamaged = Number(dto.qty_damaged ?? dto.qtyDamaged ?? 0);
-    const billImageUrl = dto.bill_image_url || dto.billImageUrl || dto.receipt_url;
-    const deliveryPhotoUrl = dto.delivery_photo_url || dto.deliveryPhotoUrl;
-
-    if (!billImageUrl) {
-      throw new BadRequestException('Mandatory GST invoice or delivery challan photo (Photo 1) is required');
-    }
-
-    let linkedRequest: any = null;
-    if (requestId) {
-      linkedRequest = await this.requestsRepo.findOne(buildIdFilter(requestId)).exec();
-      if (linkedRequest) {
-        projectId = projectId || linkedRequest.project_id;
-        materialSkuId = (materialSkuId || linkedRequest.material_sku_id || '').toString().replace(/^virtual_/, '') || undefined;
-      }
-    }
-
-    if (!projectId) {
-      throw new BadRequestException('Project ID is required for delivery receipt');
-    }
-
-    // 1. Atomic Stock Increment
-    let updatedInventory: any = null;
-    if (materialSkuId) {
-      updatedInventory = await this.siteInventoryRepo
-        .findOneAndUpdate(
-          { project_id: projectId, material_sku_id: materialSkuId },
-          {
-            $inc: { current_qty: qtyReceived },
-            $setOnInsert: { id: randomUUID(), low_stock_threshold: 10 },
-            $set: { updated_at: new Date() },
-          },
-          { upsert: true, new: true },
-        )
-        .lean()
-        .exec();
-
-      // 2. Log Immutable InventoryTransaction
-      await new this.inventoryTransactionsRepo({
-        id: randomUUID(),
-        project_id: projectId,
-        material_sku_id: materialSkuId,
-        type: InventoryTransactionType.RECEIVED,
-        qty_delta: qtyReceived,
-        linked_request_id: requestId || null,
-        logged_by: user.id,
-        notes: qtyDamaged > 0 ? `Received ${qtyReceived}, Damaged ${qtyDamaged}` : 'Received in full',
-        client_sync_id: clientSyncId || randomUUID(),
-      }).save();
-    }
-
-    // 3. Create MaterialInvoice in Vault
-    const invoice = await new this.invoicesRepo({
-      id: randomUUID(),
-      project_id: projectId,
-      material_request_id: requestId || null,
-      vendor_id: dto.vendor_id || dto.vendorId || linkedRequest?.vendor_id || null,
-      vendor_name: dto.vendor_name || dto.vendorName || linkedRequest?.vendor_name || null,
-      invoice_no: dto.invoice_no || dto.invoiceNo || null,
-      bill_image_url: billImageUrl,
-      delivery_photo_url: deliveryPhotoUrl || null,
-      uploaded_by: user.id,
-      qty_received: qtyReceived,
-      qty_damaged: qtyDamaged,
-      ocr_status: InvoiceOcrStatus.PENDING,
-      payment_status: InvoicePaymentStatus.PENDING,
-      received_at: new Date(),
-      client_sync_id: clientSyncId || randomUUID(),
-    }).save();
-
-    // 4. Update linked MaterialRequest if present
-    if (linkedRequest) {
-      linkedRequest.status = MaterialRequestStatus.DELIVERED;
-      linkedRequest.qty_received = (linkedRequest.qty_received || 0) + qtyReceived;
-      linkedRequest.qty_damaged = (linkedRequest.qty_damaged || 0) + qtyDamaged;
-      linkedRequest.delivered_by = user.id;
-      linkedRequest.delivered_at = new Date();
-      linkedRequest.receipt_url = billImageUrl;
-      await linkedRequest.save();
-    }
-
-    // 5. Trigger Async Agent 2: Vision OCR Invoice & Challan Verifier
-    this.verifyInvoiceOcr(invoice.id).catch(err =>
-      this.logger.warn(`Auto OCR background trigger failed for invoice ${invoice.id}: ${err.message}`),
-    );
-
-    return {
-      invoice: toCleanObject(invoice),
-      inventory: updatedInventory ? toCleanObject(updatedInventory) : null,
-      status: 'delivered',
-    };
-  }
-
-  // ── Daily Consumption (- Used) ──
-
-  async logConsumption(
-    dto: any,
-    user: { id: string; name?: string; role?: string },
-  ): Promise<any> {
-    const clientSyncId = dto.client_sync_id || dto.clientSyncId;
-    if (clientSyncId) {
-      const existing = await this.inventoryTransactionsRepo.findOne({ client_sync_id: clientSyncId }).lean().exec();
-      if (existing) {
-        return { transaction: toCleanObject(existing), status: 'already_processed' };
-      }
-    }
-
-    const projectId = dto.project_id || dto.projectId;
-    const rawSkuId = dto.material_sku_id || dto.materialSkuId || '';
-    const materialSkuId = rawSkuId.toString().replace(/^virtual_/, '');
-    const quantity = Number(dto.quantity || dto.qty || 0);
-
-    if (!projectId || !materialSkuId || quantity <= 0) {
-      throw new BadRequestException('Project ID, Material SKU ID, and a positive quantity are required');
-    }
-
-    // Atomic stock decrement
-    const updatedStock = await this.siteInventoryRepo
-      .findOneAndUpdate(
-        { project_id: projectId, material_sku_id: materialSkuId },
-        {
-          $inc: { current_qty: -quantity },
-          $setOnInsert: { id: randomUUID(), low_stock_threshold: 10 },
-          $set: { updated_at: new Date() },
-        },
-        { upsert: true, new: true },
-      )
-      .lean()
-      .exec();
-
-    const transaction = await new this.inventoryTransactionsRepo({
-      id: randomUUID(),
-      project_id: projectId,
-      material_sku_id: materialSkuId,
-      type: InventoryTransactionType.CONSUMED,
-      qty_delta: -quantity,
-      linked_task_id: dto.task_id || dto.taskId || null,
-      linked_flat_id: dto.flat_id || dto.flatId || null,
-      notes: dto.notes || null,
-      logged_by: user.id,
-      client_sync_id: clientSyncId || randomUUID(),
-    }).save();
-
-    return {
-      transaction: toCleanObject(transaction),
-      inventory: toCleanObject(updatedStock),
-    };
-  }
-
-  async getInventoryTransactions(
-    projectId?: string,
-    materialSkuId?: string,
-    taskId?: string,
-  ): Promise<any[]> {
-    const filter: any = {};
-    if (projectId) filter.project_id = projectId;
-    if (materialSkuId) filter.material_sku_id = materialSkuId;
-    if (taskId) filter.linked_task_id = taskId;
-
-    const list = await this.inventoryTransactionsRepo.find(filter).sort({ created_at: -1 }).limit(100).lean().exec();
-    return toCleanObjects(list);
-  }
-
-  // ── Inter-Site Material Transfers ──
-
-  async transferStock(
-    dto: any,
-    user: { id: string; name?: string; role?: string },
-  ): Promise<any> {
-    const clientSyncId = dto.client_sync_id || dto.clientSyncId;
-    if (clientSyncId) {
-      const existing = await this.transfersRepo.findOne({ client_sync_id: clientSyncId }).lean().exec();
-      if (existing) {
-        return { transfer: toCleanObject(existing), status: 'already_processed' };
-      }
-    }
-
-    const fromProjectId = dto.from_project_id || dto.fromProjectId;
-    const toProjectId = dto.to_project_id || dto.toProjectId;
-    const rawSkuId = dto.material_sku_id || dto.materialSkuId || '';
-    const materialSkuId = rawSkuId.toString().replace(/^virtual_/, '');
-    const qty = Number(dto.qty || dto.quantity || 0);
-
-    if (!fromProjectId || !toProjectId || !materialSkuId || qty <= 0) {
-      throw new BadRequestException('Source Project, Destination Project, SKU, and positive quantity are required');
-    }
-
-    if (fromProjectId === toProjectId) {
-      throw new BadRequestException('Cannot transfer materials to the same project');
-    }
-
-    // Check source inventory has sufficient stock
-    const sourceInventory = await this.siteInventoryRepo
-      .findOne({ project_id: fromProjectId, material_sku_id: materialSkuId })
-      .lean()
-      .exec();
-    const availableQty = sourceInventory?.current_qty || 0;
-    if (availableQty < qty) {
-      throw new ForbiddenException(
-        `Insufficient stock at source site. Available: ${availableQty}, Requested: ${qty}`,
-      );
-    }
-
-    // Decrement source inventory
-    const updatedSource = await this.siteInventoryRepo
-      .findOneAndUpdate(
-        { project_id: fromProjectId, material_sku_id: materialSkuId },
-        {
-          $inc: { current_qty: -qty },
-          $set: { updated_at: new Date() },
-        },
-        { new: true },
-      )
-      .lean()
-      .exec();
-
-    // Create in-transit transfer record
-    const transfer = await new this.transfersRepo({
-      id: randomUUID(),
-      from_project_id: fromProjectId,
-      to_project_id: toProjectId,
-      material_sku_id: materialSkuId,
-      qty,
-      challan_photo_url: dto.challan_photo_url || dto.challanPhotoUrl || null,
-      status: TransferStatus.IN_TRANSIT,
-      initiated_by: user.id,
-      client_sync_id: clientSyncId || randomUUID(),
-    }).save();
-
-    // Log source transfer_out transaction
-    await new this.inventoryTransactionsRepo({
-      id: randomUUID(),
-      project_id: fromProjectId,
-      material_sku_id: materialSkuId,
-      type: InventoryTransactionType.TRANSFER_OUT,
-      qty_delta: -qty,
-      linked_transfer_id: transfer.id,
-      logged_by: user.id,
-      notes: `Transfer dispatched to destination project`,
-      client_sync_id: randomUUID(),
-    }).save();
-
-    return {
-      transfer: toCleanObject(transfer),
-      sourceInventory: updatedSource ? toCleanObject(updatedSource) : null,
-    };
-  }
-
-  async confirmTransferReceipt(
-    transferId: string,
-    user: { id: string; name?: string; role?: string },
-    clientSyncId?: string,
-  ): Promise<any> {
-    const transfer = await this.transfersRepo.findOne(buildIdFilter(transferId));
-    if (!transfer) throw new NotFoundException('Transfer record not found');
-
-    if (transfer.status === TransferStatus.RECEIVED) {
-      return { transfer: toCleanObject(transfer), status: 'already_received' };
-    }
-
-    // Increment destination inventory atomically
-    const updatedDestination = await this.siteInventoryRepo
-      .findOneAndUpdate(
-        { project_id: transfer.to_project_id, material_sku_id: transfer.material_sku_id },
-        {
-          $inc: { current_qty: transfer.qty },
-          $setOnInsert: { id: randomUUID(), low_stock_threshold: 10 },
-          $set: { updated_at: new Date() },
-        },
-        { upsert: true, new: true },
-      )
-      .lean()
-      .exec();
-
-    transfer.status = TransferStatus.RECEIVED;
-    transfer.received_by = user.id;
-    transfer.received_at = new Date();
-    const saved = await transfer.save();
-
-    // Log destination transfer_in transaction
-    await new this.inventoryTransactionsRepo({
-      id: randomUUID(),
-      project_id: transfer.to_project_id,
-      material_sku_id: transfer.material_sku_id,
-      type: InventoryTransactionType.TRANSFER_IN,
-      qty_delta: transfer.qty,
-      linked_transfer_id: transfer.id,
-      logged_by: user.id,
-      notes: `Transfer received on-site`,
-      client_sync_id: clientSyncId || randomUUID(),
-    }).save();
-
-    return {
-      transfer: toCleanObject(saved),
-      destinationInventory: toCleanObject(updatedDestination),
-    };
-  }
-
-  async findAllTransfers(projectId?: string, status?: string): Promise<any[]> {
-    const filter: any = {};
-    if (projectId) {
-      filter.$or = [{ from_project_id: projectId }, { to_project_id: projectId }];
-    }
-    if (status && status !== 'all') {
-      filter.status = status;
-    }
-
-    const list = await this.transfersRepo.find(filter).sort({ created_at: -1 }).lean().exec();
-
-    // Populate project names and SKU details
-    const projectIds = new Set<string>();
-    const skuIds = new Set<string>();
-    for (const t of list) {
-      if (t.from_project_id) projectIds.add(t.from_project_id);
-      if (t.to_project_id) projectIds.add(t.to_project_id);
-      if (t.material_sku_id) skuIds.add(t.material_sku_id);
-    }
-
-    const [projects, skus] = await Promise.all([
-      projectIds.size > 0
-        ? this.projectsRepo.find(buildIdsFilter(Array.from(projectIds))).select('id name location').lean().exec()
-        : [],
-      skuIds.size > 0
-        ? this.catalogRepo.find(buildIdsFilter(Array.from(skuIds))).lean().exec()
-        : [],
-    ]);
-
-    const projectMap = new Map<string, any>();
-    for (const p of projects) {
-      const clean = toCleanObject(p);
-      projectMap.set(clean.id, clean);
-      if (p._id) projectMap.set(p._id.toString(), clean);
-    }
-
-    const skuMap = new Map<string, any>();
-    for (const s of skus) {
-      const clean = toCleanObject(s);
-      skuMap.set(clean.id, clean);
-      if (s._id) skuMap.set(s._id.toString(), clean);
-    }
-
-    return list.map((t) => {
-      const clean: any = toCleanObject(t);
-      clean.fromProject = projectMap.get(t.from_project_id) || null;
-      clean.toProject = projectMap.get(t.to_project_id) || null;
-      clean.sku = skuMap.get(t.material_sku_id) || null;
-      return clean;
-    });
-  }
-
-  // ── Invoice Vault ──
-
-  async findAllInvoices(projectId?: string, paymentStatus?: string): Promise<any[]> {
-    const filter: any = {};
-    if (projectId && projectId !== 'all') filter.project_id = projectId;
-    if (paymentStatus && paymentStatus !== 'all') filter.payment_status = paymentStatus;
-
-    const list = await this.invoicesRepo.find(filter).sort({ created_at: -1 }).lean().exec();
-    return toCleanObjects(list);
-  }
-
-  async updateInvoicePaymentStatus(id: string, paymentStatus: string): Promise<MaterialInvoice> {
-    const updated = await this.invoicesRepo
-      .findOneAndUpdate(buildIdFilter(id), { $set: { payment_status: paymentStatus } }, { new: true })
-      .lean()
-      .exec();
-    if (!updated) throw new NotFoundException('Invoice not found');
-    return toCleanObject<MaterialInvoice>(updated);
-  }
-
-  // ── Agent 2: Vision OCR Invoice & Challan Verifier ──
-
-  async verifyInvoiceOcr(invoiceId: string): Promise<MaterialInvoice> {
-    const invoice = await this.invoicesRepo.findOne(buildIdFilter(invoiceId));
-    if (!invoice) {
-      throw new NotFoundException('Invoice not found');
-    }
-
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      this.logger.warn('GEMINI_API_KEY is not configured for invoice OCR');
-      invoice.ocr_status = InvoiceOcrStatus.MANUAL;
-      await invoice.save();
-      return toCleanObject<MaterialInvoice>(invoice);
-    }
-
-    try {
-      let base64Data: string | null = null;
-      let mimeType = 'image/jpeg';
-
-      if (invoice.bill_image_url) {
-        if (invoice.bill_image_url.startsWith('data:')) {
-          const parts = invoice.bill_image_url.split(',');
-          base64Data = parts[1];
-          const match = parts[0].match(/data:(.*?);base64/);
-          if (match) mimeType = match[1];
-        } else if (invoice.bill_image_url.startsWith('http')) {
-          const resp = await fetch(invoice.bill_image_url);
-          if (resp.ok) {
-            const arrayBuf = await resp.arrayBuffer();
-            base64Data = Buffer.from(arrayBuf).toString('base64');
-            const cType = resp.headers.get('content-type');
-            if (cType) mimeType = cType;
-          }
-        }
-      }
-
-      if (!base64Data) {
-        invoice.ocr_status = InvoiceOcrStatus.MANUAL;
-        await invoice.save();
-        return toCleanObject<MaterialInvoice>(invoice);
-      }
-
-      const systemPrompt = `You are an expert civil construction invoice and GST delivery challan OCR verifier.
-Inspect this construction delivery challan / invoice image carefully.
-Extract:
-- vendor_name: name of supplier / vendor / company
-- invoice_no: invoice number or delivery challan number
-- gstin: 15-character Indian GSTIN if present
-- unit_rate: unit rate / price per unit/bag/ton as a number if visible
-- total_amount: total invoice amount as a number
-- line_items: array of { item_name: string, quantity: number, unit: string, unit_rate: number, total_amount: number }
-
-Respond with STRICTLY valid JSON conforming to this schema:
-{
-  "vendor_name": string | null,
-  "invoice_no": string | null,
-  "gstin": string | null,
-  "unit_rate": number | null,
-  "total_amount": number | null,
-  "line_items": [
-    {
-      "item_name": string,
-      "quantity": number,
-      "unit": string,
-      "unit_rate": number,
-      "total_amount": number
-    }
-  ]
-}`;
-
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                { text: systemPrompt },
-                {
-                  inlineData: {
-                    mimeType,
-                    data: base64Data,
-                  },
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
-
-      if (!response.ok) {
-        invoice.ocr_status = InvoiceOcrStatus.MANUAL;
-        await invoice.save();
-        return toCleanObject<MaterialInvoice>(invoice);
-      }
-
-      const resData = await response.json();
-      const content = resData?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!content) {
-        invoice.ocr_status = InvoiceOcrStatus.MANUAL;
-        await invoice.save();
-        return toCleanObject<MaterialInvoice>(invoice);
-      }
-
-      const extracted = JSON.parse(content);
-      invoice.ocr_extracted = extracted;
-      if (extracted.vendor_name && !invoice.vendor_name) invoice.vendor_name = extracted.vendor_name;
-      if (extracted.invoice_no && !invoice.invoice_no) invoice.invoice_no = extracted.invoice_no;
-
-      // Rate variance & quantity checks against linked MaterialRequest
-      let isMismatch = false;
-      let mismatchNote = '';
-
-      if (invoice.material_request_id) {
-        const linkedReq = await this.requestsRepo.findOne(buildIdFilter(invoice.material_request_id));
-        if (linkedReq) {
-          const expectedRate = linkedReq.expected_unit_rate;
-          const extractedRate = extracted.unit_rate || extracted.line_items?.[0]?.unit_rate;
-
-          if (expectedRate && extractedRate && expectedRate > 0) {
-            const variance = Math.abs(extractedRate - expectedRate) / expectedRate;
-            if (variance > 0.02) {
-              isMismatch = true;
-              const pct = (variance * 100).toFixed(1);
-              const dir = extractedRate > expectedRate ? '+' : '-';
-              mismatchNote = `Rate discrepancy: PO expected ₹${expectedRate} vs Invoice rate ₹${extractedRate} (${dir}${pct}%).`;
-            }
-          }
-
-          if (extracted.line_items && extracted.line_items.length > 0 && invoice.qty_received > 0) {
-            const extractedQty = extracted.line_items[0].quantity;
-            if (extractedQty && extractedQty !== invoice.qty_received) {
-              isMismatch = true;
-              mismatchNote += (mismatchNote ? ' | ' : '') + `Qty discrepancy: Gate received ${invoice.qty_received} vs Invoice billed ${extractedQty}.`;
-            }
-          }
-        }
-      }
-
-      if (isMismatch) {
-        invoice.ocr_status = InvoiceOcrStatus.MISMATCH_FLAGGED;
-        invoice.mismatch_note = mismatchNote;
-
-        // Instant FCM Push Notification to Admins
-        try {
-          await this.notificationsService.sendNotification(
-            '🚨 Invoice Rate / Qty Discrepancy',
-            `Discrepancy for ${invoice.vendor_name || 'Vendor'} invoice #${invoice.invoice_no || invoice.id}: ${mismatchNote}`,
-            ['admin', 'super_admin'],
-            invoice.uploaded_by,
-            {
-              type: 'invoice_mismatch',
-              invoiceId: invoice.id,
-              projectId: invoice.project_id,
-            },
-            invoice.project_id,
-          );
-        } catch (pushErr) {
-          this.logger.warn('Failed to send OCR discrepancy FCM alert', pushErr);
-        }
-      } else {
-        invoice.ocr_status = InvoiceOcrStatus.VERIFIED;
-      }
-
-      await invoice.save();
-      return toCleanObject<MaterialInvoice>(invoice);
-    } catch (err: any) {
-      this.logger.error('Gemini Vision OCR error', err);
-      invoice.ocr_status = InvoiceOcrStatus.MANUAL;
-      await invoice.save();
-      return toCleanObject<MaterialInvoice>(invoice);
-    }
-  }
-
-  // ── Agent 4: 1-Tap Stock Arbitrage Transfer Execution ──
-
-  async executeArbitrageTransfer(requestId: string, user: { id: string; name?: string }): Promise<any> {
-    const request = await this.requestsRepo.findOne(buildIdFilter(requestId));
-    if (!request) {
-      throw new NotFoundException('Material request not found');
-    }
-
-    const arb = request.arbitrage_suggestion;
-    if (!arb || !arb.sibling_project_id) {
-      throw new BadRequestException('No sibling site stock arbitrage available for this request');
-    }
-
-    const qtyToTransfer = Math.min(request.quantity, arb.available_qty || request.quantity);
-
-    // 1. Initiate transfer from sibling site to current project
-    const transfer = await this.transferStock(
-      {
-        from_project_id: arb.sibling_project_id,
-        to_project_id: request.project_id,
-        material_sku_id: request.material_sku_id,
-        quantity: qtyToTransfer,
-        notes: `Arbitrage transfer fulfilling request #${request.id} for ${request.item_name}`,
-      },
-      user,
-    );
-
-    // 2. Mark material request as ORDERED with transfer note
-    request.status = MaterialRequestStatus.ORDERED;
-    request.notes = (request.notes ? `${request.notes} | ` : '') + `Fulfilled via Transfer from ${arb.sibling_project_name}`;
-    await request.save();
-
-    return {
-      transfer,
-      request: toCleanObject(request),
-      message: `Inter-site transfer of ${qtyToTransfer} ${request.unit || 'units'} initiated from ${arb.sibling_project_name}`,
-    };
   }
 }

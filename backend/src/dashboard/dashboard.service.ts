@@ -4,9 +4,7 @@ import { Model } from 'mongoose';
 
 import { ProjectDocument, Project } from '../projects/entities/project.entity';
 import { TaskDocument, Task, TaskStatus } from '../tasks/entities/task.entity';
-import { SiteInventoryDocument, SiteInventory } from '../materials/entities/site-inventory.entity';
 import { MaterialRequestDocument, MaterialRequest, MaterialRequestStatus } from '../materials/entities/material-request.entity';
-import { MaterialInvoiceDocument, MaterialInvoice } from '../materials/entities/material-invoice.entity';
 import { MilestoneDocument, Milestone } from '../milestones/entities/milestone.entity';
 import { AttendanceDocument, Attendance } from '../attendance/entities/attendance.entity';
 import { UserDocument, User } from '../users/entities/user.entity';
@@ -22,19 +20,20 @@ export interface ProjectCardData {
   urgency_score: number;
   overdue_tasks_count: number;
   open_blockers_count: number;
-  red_stock_count: number;
-  amber_stock_count: number;
   pending_pos_count: number;
-  flagged_invoices_count: number;
   today_crew_total: number;
   total_tasks: number;
   completed_tasks: number;
   completion_percentage: number;
+  completion_pct?: number;
+  overdue_tasks?: number;
+  open_blockers?: number;
+  workers_today?: number;
 }
 
 export interface ApprovalInboxItem {
   id: string;
-  type: 'material_request' | 'invoice_mismatch' | 'task_blocker';
+  type: 'material_request' | 'task_blocker';
   project_id: string;
   project_name: string;
   accent_color: string;
@@ -61,11 +60,15 @@ export interface MilestoneCalendarItem {
 export interface ControlTowerResponse {
   summary: {
     total_active_sites: number;
+    active_projects?: number;
     critical_sites_count: number;
     at_risk_sites_count: number;
     healthy_sites_count: number;
     pending_approvals_count: number;
     total_workers_today: number;
+    today_workers_count?: number;
+    avg_completion_pct?: number;
+    avg_completion_percentage?: number;
   };
   projects: ProjectCardData[];
   approval_inbox: ApprovalInboxItem[];
@@ -91,12 +94,8 @@ export class DashboardService {
     private readonly projectsRepo: Model<ProjectDocument>,
     @InjectModel(Task.name)
     private readonly tasksRepo: Model<TaskDocument>,
-    @InjectModel(SiteInventory.name)
-    private readonly siteInventoryRepo: Model<SiteInventoryDocument>,
     @InjectModel(MaterialRequest.name)
     private readonly requestsRepo: Model<MaterialRequestDocument>,
-    @InjectModel(MaterialInvoice.name)
-    private readonly invoicesRepo: Model<MaterialInvoiceDocument>,
     @InjectModel(Milestone.name)
     private readonly milestonesRepo: Model<MilestoneDocument>,
     @InjectModel(Attendance.name)
@@ -147,22 +146,12 @@ export class DashboardService {
           project_id: projId,
           status: MaterialRequestStatus.PENDING,
         };
-        const invoiceFilter: any = {
-          project_id: projId,
-          $or: [
-            { ocr_status: 'mismatch_flagged' },
-            { payment_status: 'disputed' },
-            { qty_damaged: { $gt: 0 } },
-          ],
-        };
 
         const [
           overdueTasks,
           blockerTasks,
           allTasks,
-          siteStock,
           pendingRequests,
-          flaggedInvoices,
           todayAttendance,
         ] = await Promise.all([
           // Overdue tasks
@@ -180,26 +169,13 @@ export class DashboardService {
           // All tasks (for completion %)
           this.tasksRepo
             .find({ project_id: projId } as any)
-            .select('status')
-            .lean()
-            .exec(),
-
-          // Site stock
-          this.siteInventoryRepo
-            .find({ project_id: projId } as any)
+            .select('status progress_pct subtasks')
             .lean()
             .exec(),
 
           // Pending material requests
           this.requestsRepo
             .find(requestFilter)
-            .sort({ created_at: -1 })
-            .lean()
-            .exec(),
-
-          // Flagged invoices
-          this.invoicesRepo
-            .find(invoiceFilter)
             .sort({ created_at: -1 })
             .lean()
             .exec(),
@@ -214,19 +190,6 @@ export class DashboardService {
             .exec(),
         ]);
 
-        // Calculate Stock Traffic Lights
-        let redStockCount = 0;
-        let amberStockCount = 0;
-        for (const item of siteStock) {
-          const qty = item.current_qty ?? 0;
-          const threshold = item.low_stock_threshold ?? 10;
-          if (qty <= 0) {
-            redStockCount++;
-          } else if (qty <= threshold) {
-            amberStockCount++;
-          }
-        }
-
         // Today's Crew Total
         const todayCrewTotal = todayAttendance.reduce((sum, r) => {
           return (
@@ -238,24 +201,37 @@ export class DashboardService {
           );
         }, 0);
 
-        // Completion %
+        // Completion % based on actual tasks and their status / progress
         const totalTasks = allTasks.length;
-        const completedTasks = allTasks.filter((t) => t.status === 'completed').length;
-        const completionPercentage = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+        let completedTasks = 0;
+        let taskProgressSum = 0;
+        for (const t of allTasks) {
+          const isDone = t.status === 'completed' || (t.status as any) === TaskStatus.COMPLETED;
+          if (isDone) {
+            completedTasks++;
+            taskProgressSum += 1.0;
+          } else if (typeof t.progress_pct === 'number' && t.progress_pct > 0) {
+            taskProgressSum += Math.min(1.0, Math.max(0, t.progress_pct / 100));
+          } else if (Array.isArray(t.subtasks) && t.subtasks.length > 0) {
+            const subDone = t.subtasks.filter(
+              (st: any) => st.status === 'completed' || st.status === TaskStatus.COMPLETED,
+            ).length;
+            taskProgressSum += subDone / t.subtasks.length;
+          } else if (t.status === 'in_progress' || (t.status as any) === TaskStatus.IN_PROGRESS) {
+            taskProgressSum += 0.5;
+          }
+        }
+        const completionPercentage = totalTasks > 0 ? Math.round((taskProgressSum / totalTasks) * 100) : 0;
 
         // Urgency Scoring Engine
         const overdueCount = overdueTasks.length;
         const blockerCount = blockerTasks.length;
         const pendingPoCount = pendingRequests.length;
-        const mismatchCount = flaggedInvoices.length;
 
         const urgencyScore =
           overdueCount * 10 +
           blockerCount * 15 +
-          redStockCount * 10 +
-          amberStockCount * 4 +
-          pendingPoCount * 5 +
-          mismatchCount * 8;
+          pendingPoCount * 5;
 
         let healthStatus: 'healthy' | 'at_risk' | 'critical' = 'healthy';
         if (urgencyScore >= 20) {
@@ -274,14 +250,15 @@ export class DashboardService {
           urgency_score: urgencyScore,
           overdue_tasks_count: overdueCount,
           open_blockers_count: blockerCount,
-          red_stock_count: redStockCount,
-          amber_stock_count: amberStockCount,
           pending_pos_count: pendingPoCount,
-          flagged_invoices_count: mismatchCount,
           today_crew_total: todayCrewTotal,
           total_tasks: totalTasks,
           completed_tasks: completedTasks,
           completion_percentage: completionPercentage,
+          completion_pct: completionPercentage,
+          overdue_tasks: overdueCount,
+          open_blockers: blockerCount,
+          workers_today: todayCrewTotal,
         });
 
         // Add to Unified Approval Inbox
@@ -302,26 +279,7 @@ export class DashboardService {
           });
         }
 
-        // 2. Flagged Invoices
-        for (const inv of flaggedInvoices) {
-          const cleanInv = toCleanObject<any>(inv);
-          approvalInbox.push({
-            id: cleanInv.id,
-            type: 'invoice_mismatch',
-            project_id: projId,
-            project_name: proj.name || 'Project',
-            accent_color: proj.accent_color || '#1E3A8A',
-            title: `Challan / Invoice: ${cleanInv.invoice_no || cleanInv.id}`,
-            subtitle: cleanInv.qty_damaged > 0
-              ? `Damaged: ${cleanInv.qty_damaged} items • Good: ${cleanInv.qty_received}`
-              : `Flagged for verification • ${cleanInv.payment_status}`,
-            urgency: 'high',
-            created_at: cleanInv.received_at || cleanInv.created_at || now,
-            data: cleanInv,
-          });
-        }
-
-        // 3. Task Blockers
+        // 2. Task Blockers
         for (const task of blockerTasks) {
           const cleanTask = toCleanObject<any>(task);
           approvalInbox.push({
@@ -401,15 +359,22 @@ export class DashboardService {
     const criticalSitesCount = projectCards.filter((p) => p.health_status === 'critical').length;
     const atRiskSitesCount = projectCards.filter((p) => p.health_status === 'at_risk').length;
     const healthySitesCount = projectCards.filter((p) => p.health_status === 'healthy').length;
+    const avgCompletion = projectCards.length > 0
+      ? Math.round(projectCards.reduce((sum, p) => sum + p.completion_percentage, 0) / projectCards.length)
+      : 0;
 
     return {
       summary: {
         total_active_sites: projectCards.length,
+        active_projects: projectCards.length,
         critical_sites_count: criticalSitesCount,
         at_risk_sites_count: atRiskSitesCount,
         healthy_sites_count: healthySitesCount,
         pending_approvals_count: approvalInbox.length,
         total_workers_today: totalWorkersToday,
+        today_workers_count: totalWorkersToday,
+        avg_completion_pct: avgCompletion,
+        avg_completion_percentage: avgCompletion,
       },
       projects: projectCards,
       approval_inbox: approvalInbox,

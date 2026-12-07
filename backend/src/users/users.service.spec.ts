@@ -15,6 +15,9 @@ describe('UsersService', () => {
       findOne: jest.fn(),
       findOneAndUpdate: jest.fn(),
       findOneAndDelete: jest.fn(),
+      updateMany: jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ modifiedCount: 0 }),
+      }),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -62,6 +65,40 @@ describe('UsersService', () => {
 
       const isInvalid = await service.verifyAdminPin('u-1', '0000');
       expect(isInvalid).toBe(false);
+    });
+  });
+
+  describe('FCM token management', () => {
+    it('detaches shared FCM token from other users and attaches to current user', async () => {
+      mockUserModel.findOneAndUpdate.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            id: 'u-2',
+            fcm_token: 'device-tok-1',
+            fcm_tokens: ['device-tok-1'],
+          }),
+        }),
+      });
+
+      const res = await service.updateFcmToken('u-2', 'device-tok-1');
+      expect(mockUserModel.updateMany).toHaveBeenCalledTimes(2);
+      expect(res.fcm_token).toBe('device-tok-1');
+    });
+
+    it('extracts deduplicated tokens across fcm_token and fcm_tokens for user IDs', async () => {
+      mockUserModel.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([
+              { id: 'u-1', fcm_token: 'tok-a', fcm_tokens: ['tok-a', 'tok-b'] },
+              { id: 'u-2', fcm_token: 'tok-c', fcm_tokens: [] },
+            ]),
+          }),
+        }),
+      });
+
+      const tokens = await service.findTokensByUserIds(['u-1', 'u-2'], 'u-2');
+      expect(tokens).toEqual(['tok-a', 'tok-b']);
     });
   });
 });
