@@ -7,6 +7,7 @@ import '../services/api_client.dart';
 import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
 import '../state/settings_provider.dart';
+import '../state/windows_update_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_card.dart';
 
@@ -500,6 +501,148 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       );
     }
 
+    Widget buildAppUpdatesCard() {
+      if (!isWindowsDesktop) return const SizedBox.shrink();
+      final updateState = ref.watch(windowsUpdateProvider);
+      final updateNotifier = ref.read(windowsUpdateProvider.notifier);
+      final installedVersion = updateNotifier.installedBuild.displayVersion;
+
+      String statusMessage = l.currentVersionLabel(installedVersion);
+      if (updateState.phase == WindowsUpdatePhase.checking) {
+        statusMessage = l.checkingForUpdatesLabel;
+      } else if (updateState.phase == WindowsUpdatePhase.upToDate) {
+        statusMessage = l.appUpToDateLabel(installedVersion);
+      } else if (updateState.phase == WindowsUpdatePhase.available &&
+          updateState.availableRelease != null) {
+        statusMessage = l.updateAvailableTitle(
+          updateState.availableRelease!.fullVersion,
+        );
+      } else if (updateState.phase == WindowsUpdatePhase.downloading) {
+        statusMessage = l.downloadingUpdateLabel(
+          (updateState.downloadProgress * 100).round(),
+        );
+      } else if (updateState.phase == WindowsUpdatePhase.verifying) {
+        statusMessage = l.verifyingUpdateLabel;
+      } else if (updateState.phase == WindowsUpdatePhase.installing) {
+        statusMessage = l.installingUpdateLabel;
+      } else if (updateState.phase == WindowsUpdatePhase.error &&
+          updateState.errorMessage != null) {
+        statusMessage = l.updateCheckFailedLabel(updateState.errorMessage!);
+      }
+
+      return AppCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: colorScheme.primary.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    Icons.system_update_alt_rounded,
+                    color: colorScheme.primary,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(l.appUpdatesTitle, style: theme.textTheme.titleLarge),
+                      const SizedBox(height: 2),
+                      Text(
+                        l.appUpdatesDesc,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppTheme.secondarySurfaceColor(context),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l.currentVersionLabel(installedVersion),
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.textTheme.bodySmall?.color,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    statusMessage,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: updateState.phase == WindowsUpdatePhase.error
+                          ? AppTheme.statusDanger(context)
+                          : null,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  if (updateState.phase == WindowsUpdatePhase.downloading ||
+                      updateState.phase == WindowsUpdatePhase.verifying) ...[
+                    const SizedBox(height: 8),
+                    LinearProgressIndicator(
+                      value: updateState.phase ==
+                                  WindowsUpdatePhase.downloading &&
+                              updateState.downloadProgress > 0
+                          ? updateState.downloadProgress
+                          : null,
+                      minHeight: 4,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (updateState.availableRelease != null &&
+                    (updateState.phase == WindowsUpdatePhase.available ||
+                        updateState.phase == WindowsUpdatePhase.error))
+                  FilledButton.icon(
+                    onPressed: updateState.isBusy
+                        ? null
+                        : updateNotifier.downloadAndInstall,
+                    icon: const Icon(Icons.download_rounded, size: 18),
+                    label: Text(l.updateNowBtn),
+                  )
+                else
+                  OutlinedButton.icon(
+                    onPressed: updateState.isBusy
+                        ? null
+                        : () => updateNotifier.checkForUpdates(),
+                    icon: updateState.phase == WindowsUpdatePhase.checking
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh_rounded, size: 18),
+                    label: Text(l.checkForUpdatesBtn),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(title: Text(l.settingsTitle)),
@@ -515,6 +658,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   buildAdminCard(),
                   const SizedBox(height: 14),
                   buildAdminPinCard(),
+                  const SizedBox(height: 14),
+                ],
+                if (isWindowsDesktop) ...[
+                  buildAppUpdatesCard(),
                   const SizedBox(height: 14),
                 ],
                 LayoutBuilder(

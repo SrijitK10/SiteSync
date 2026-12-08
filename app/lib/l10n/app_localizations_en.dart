@@ -1995,4 +1995,51 @@ class AppLocalizationsEn extends AppLocalizations {
   String reminderInboxOnlyNote(int count) {
     return '$count without push device — saved to their in-app inbox.';
   }
+
+  @override
+  String get appUpdatesTitle => 'App Updates';
+
+  @override
+  String get appUpdatesDesc =>
+      'Install new UI and feature updates directly without manual installers.';
+
+  @override
+  String currentVersionLabel(String version) {
+    return 'Installed version: v$version';
+  }
+
+  @override
+  String get checkForUpdatesBtn => 'Check for Updates';
+
+  @override
+  String get checkingForUpdatesLabel => 'Checking for updates...';
+
+  @override
+  String appUpToDateLabel(String version) {
+    return 'You are on the latest version (v$version).';
+  }
+
+  @override
+  String updateAvailableTitle(String version) {
+    return 'Update available: v$version';
+  }
+
+  @override
+  String get updateNowBtn => 'Update';
+
+  @override
+  String downloadingUpdateLabel(int percent) {
+    return 'Downloading update... $percent%';
+  }
+
+  @override
+  String get verifyingUpdateLabel => 'Verifying installer...';
+
+  @override
+  String get installingUpdateLabel => 'Installing update and restarting...';
+
+  @override
+  String updateCheckFailedLabel(String error) {
+    return 'Update failed: $error';
+  }
 }

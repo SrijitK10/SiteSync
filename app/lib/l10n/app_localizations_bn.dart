@@ -1984,4 +1984,52 @@ class AppLocalizationsBn extends AppLocalizations {
   String reminderInboxOnlyNote(int count) {
     return '$count জনের পুশ ডিভাইস নেই — ইন-অ্যাপ ইনবক্সে সেভ করা হয়েছে।';
   }
+
+  @override
+  String get appUpdatesTitle => 'অ্যাপ আপডেট';
+
+  @override
+  String get appUpdatesDesc =>
+      'আলাদা ইনস্টলার ছাড়া সরাসরি নতুন UI ও ফিচার আপডেট ইনস্টল করুন।';
+
+  @override
+  String currentVersionLabel(String version) {
+    return 'ইনস্টল করা সংস্করণ: v$version';
+  }
+
+  @override
+  String get checkForUpdatesBtn => 'আপডেট খুঁজুন';
+
+  @override
+  String get checkingForUpdatesLabel => 'আপডেট খোঁজা হচ্ছে...';
+
+  @override
+  String appUpToDateLabel(String version) {
+    return 'আপনি সর্বশেষ সংস্করণে (v$version) আছেন।';
+  }
+
+  @override
+  String updateAvailableTitle(String version) {
+    return 'নতুন আপডেট উপলব্ধ: v$version';
+  }
+
+  @override
+  String get updateNowBtn => 'আপডেট করুন';
+
+  @override
+  String downloadingUpdateLabel(int percent) {
+    return 'আপডেট ডাউনলোড হচ্ছে... $percent%';
+  }
+
+  @override
+  String get verifyingUpdateLabel => 'ইনস্টলার যাচাই করা হচ্ছে...';
+
+  @override
+  String get installingUpdateLabel =>
+      'আপডেট ইনস্টল হচ্ছে ও অ্যাপ রিস্টার্ট হবে...';
+
+  @override
+  String updateCheckFailedLabel(String error) {
+    return 'আপডেট ব্যর্থ হয়েছে: $error';
+  }
 }

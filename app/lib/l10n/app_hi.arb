@@ -636,5 +636,17 @@
   "notifyAndMessageTitle": "सदस्य को सूचना या संदेश भेजें",
   "taskTitleLabel": "कार्य",
   "reminderSentSummary": "{users} {users, plural, =1{व्यक्ति} other{लोगों}} को {tasks} {tasks, plural, =1{कार्य} other{कार्यों}} का रिमाइंडर भेजा गया।",
-  "reminderInboxOnlyNote": "{count} के पास पुश डिवाइस नहीं है — इन-ऐप इनबॉक्स में सहेजा गया।"
+  "reminderInboxOnlyNote": "{count} के पास पुश डिवाइस नहीं है — इन-ऐप इनबॉक्स में सहेजा गया।",
+  "appUpdatesTitle": "ऐप अपडेट",
+  "appUpdatesDesc": "अलग इंस्टॉलर डाउनलोड किए बिना सीधे नए UI और फ़ीचर अपडेट इंस्टॉल करें।",
+  "currentVersionLabel": "इंस्टॉल किया गया संस्करण: v{version}",
+  "checkForUpdatesBtn": "अपडेट जांचें",
+  "checkingForUpdatesLabel": "अपडेट जांचे जा रहे हैं...",
+  "appUpToDateLabel": "आप नवीनतम संस्करण (v{version}) पर हैं।",
+  "updateAvailableTitle": "नया अपडेट उपलब्ध: v{version}",
+  "updateNowBtn": "अपडेट करें",
+  "downloadingUpdateLabel": "अपडेट डाउनलोड हो रहा है... {percent}%",
+  "verifyingUpdateLabel": "इंस्टॉलर सत्यापित किया जा रहा है...",
+  "installingUpdateLabel": "अपडेट इंस्टॉल हो रहा है और ऐप रीस्टार्ट होगा...",
+  "updateCheckFailedLabel": "अपडेट विफल: {error}"
 }

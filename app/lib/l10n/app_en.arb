@@ -702,5 +702,23 @@
   "reminderSentSummary": "Sent reminder to {users} {users, plural, =1{person} other{people}} covering {tasks} {tasks, plural, =1{task} other{tasks}}.",
   "@reminderSentSummary": { "placeholders": { "users": { "type": "int" }, "tasks": { "type": "int" } } },
   "reminderInboxOnlyNote": "{count} without push device — saved to their in-app inbox.",
-  "@reminderInboxOnlyNote": { "placeholders": { "count": { "type": "int" } } }
+  "@reminderInboxOnlyNote": { "placeholders": { "count": { "type": "int" } } },
+
+  "appUpdatesTitle": "App Updates",
+  "appUpdatesDesc": "Install new UI and feature updates directly without manual installers.",
+  "currentVersionLabel": "Installed version: v{version}",
+  "@currentVersionLabel": { "placeholders": { "version": { "type": "String" } } },
+  "checkForUpdatesBtn": "Check for Updates",
+  "checkingForUpdatesLabel": "Checking for updates...",
+  "appUpToDateLabel": "You are on the latest version (v{version}).",
+  "@appUpToDateLabel": { "placeholders": { "version": { "type": "String" } } },
+  "updateAvailableTitle": "Update available: v{version}",
+  "@updateAvailableTitle": { "placeholders": { "version": { "type": "String" } } },
+  "updateNowBtn": "Update",
+  "downloadingUpdateLabel": "Downloading update... {percent}%",
+  "@downloadingUpdateLabel": { "placeholders": { "percent": { "type": "int" } } },
+  "verifyingUpdateLabel": "Verifying installer...",
+  "installingUpdateLabel": "Installing update and restarting...",
+  "updateCheckFailedLabel": "Update failed: {error}",
+  "@updateCheckFailedLabel": { "placeholders": { "error": { "type": "String" } } }
 }

@@ -2001,4 +2001,52 @@ class AppLocalizationsHi extends AppLocalizations {
   String reminderInboxOnlyNote(int count) {
     return '$count के पास पुश डिवाइस नहीं है — इन-ऐप इनबॉक्स में सहेजा गया।';
   }
+
+  @override
+  String get appUpdatesTitle => 'ऐप अपडेट';
+
+  @override
+  String get appUpdatesDesc =>
+      'अलग इंस्टॉलर डाउनलोड किए बिना सीधे नए UI और फ़ीचर अपडेट इंस्टॉल करें।';
+
+  @override
+  String currentVersionLabel(String version) {
+    return 'इंस्टॉल किया गया संस्करण: v$version';
+  }
+
+  @override
+  String get checkForUpdatesBtn => 'अपडेट जांचें';
+
+  @override
+  String get checkingForUpdatesLabel => 'अपडेट जांचे जा रहे हैं...';
+
+  @override
+  String appUpToDateLabel(String version) {
+    return 'आप नवीनतम संस्करण (v$version) पर हैं।';
+  }
+
+  @override
+  String updateAvailableTitle(String version) {
+    return 'नया अपडेट उपलब्ध: v$version';
+  }
+
+  @override
+  String get updateNowBtn => 'अपडेट करें';
+
+  @override
+  String downloadingUpdateLabel(int percent) {
+    return 'अपडेट डाउनलोड हो रहा है... $percent%';
+  }
+
+  @override
+  String get verifyingUpdateLabel => 'इंस्टॉलर सत्यापित किया जा रहा है...';
+
+  @override
+  String get installingUpdateLabel =>
+      'अपडेट इंस्टॉल हो रहा है और ऐप रीस्टार्ट होगा...';
+
+  @override
+  String updateCheckFailedLabel(String error) {
+    return 'अपडेट विफल: $error';
+  }
 }

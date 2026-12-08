@@ -19,7 +19,9 @@ import 'models/user_role.dart';
 import 'state/auth_provider.dart';
 import 'state/notifications_provider.dart';
 import 'state/settings_provider.dart';
+import 'state/windows_update_provider.dart';
 import 'state/projects_provider.dart';
+import 'widgets/windows_update_banner.dart';
 import 'state/location_provider.dart';
 import 'l10n/app_localizations.dart';
 import 'screens/login_screen.dart';
@@ -400,7 +402,12 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
               Expanded(
                 child: MediaQuery(
                   data: effectiveMediaQuery,
-                  child: child ?? const SizedBox.shrink(),
+                  child: Column(
+                    children: [
+                      const WindowsUpdateBanner(),
+                      Expanded(child: child ?? const SizedBox.shrink()),
+                    ],
+                  ),
                 ),
               ),
               if (showOpaqueBottomBar)
@@ -493,7 +500,13 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
         _navigateNotificationRoute(pendingRoute);
       });
     }
-    if (!isWindowsDesktop) {
+    if (isWindowsDesktop) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          ref.read(windowsUpdateProvider.notifier).checkOnStartup();
+        }
+      });
+    } else {
       _initShareListener();
     }
   }

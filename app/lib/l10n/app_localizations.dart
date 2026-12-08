@@ -3705,6 +3705,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count} without push device — saved to their in-app inbox.'**
   String reminderInboxOnlyNote(int count);
+
+  /// No description provided for @appUpdatesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'App Updates'**
+  String get appUpdatesTitle;
+
+  /// No description provided for @appUpdatesDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Install new UI and feature updates directly without manual installers.'**
+  String get appUpdatesDesc;
+
+  /// No description provided for @currentVersionLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed version: v{version}'**
+  String currentVersionLabel(String version);
+
+  /// No description provided for @checkForUpdatesBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Check for Updates'**
+  String get checkForUpdatesBtn;
+
+  /// No description provided for @checkingForUpdatesLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking for updates...'**
+  String get checkingForUpdatesLabel;
+
+  /// No description provided for @appUpToDateLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'You are on the latest version (v{version}).'**
+  String appUpToDateLabel(String version);
+
+  /// No description provided for @updateAvailableTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Update available: v{version}'**
+  String updateAvailableTitle(String version);
+
+  /// No description provided for @updateNowBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Update'**
+  String get updateNowBtn;
+
+  /// No description provided for @downloadingUpdateLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloading update... {percent}%'**
+  String downloadingUpdateLabel(int percent);
+
+  /// No description provided for @verifyingUpdateLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Verifying installer...'**
+  String get verifyingUpdateLabel;
+
+  /// No description provided for @installingUpdateLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Installing update and restarting...'**
+  String get installingUpdateLabel;
+
+  /// No description provided for @updateCheckFailedLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Update failed: {error}'**
+  String updateCheckFailedLabel(String error);
 }
 
 class _AppLocalizationsDelegate

@@ -2,6 +2,9 @@
 #ifndef MyAppVersion
 #define MyAppVersion "1.0.0"
 #endif
+#ifndef MyAppFileVersion
+#define MyAppFileVersion MyAppVersion
+#endif
 #define MyAppPublisher "SrijitK10"
 #define MyAppURL "https://github.com/SrijitK10/SiteSync"
 #define MyAppExeName "rupayan.exe"
@@ -15,7 +18,8 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
-DefaultDirName={autopf}\{#MyAppName}
+PrivilegesRequired=lowest
+DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -28,7 +32,7 @@ WizardStyle=modern
 OutputDir=..\..\build\windows-installer
 OutputBaseFilename=RupayanSetup
 SetupIconFile=..\runner\resources\app_icon.ico
-VersionInfoVersion={#MyAppVersion}
+VersionInfoVersion={#MyAppFileVersion}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription="Rupayan SiteSync Windows Desktop Setup"
 VersionInfoProductName={#MyAppName}
@@ -52,3 +56,4 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: WizardSilent

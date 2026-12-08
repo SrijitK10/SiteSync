@@ -636,5 +636,17 @@
   "notifyAndMessageTitle": "দায়িত্বপ্রাপ্তকে বিজ্ঞপ্তি বা বার্তা দিন",
   "taskTitleLabel": "কাজ",
   "reminderSentSummary": "{users} জনকে {tasks}টি কাজের রিমাইন্ডার পাঠানো হয়েছে।",
-  "reminderInboxOnlyNote": "{count} জনের পুশ ডিভাইস নেই — ইন-অ্যাপ ইনবক্সে সেভ করা হয়েছে।"
+  "reminderInboxOnlyNote": "{count} জনের পুশ ডিভাইস নেই — ইন-অ্যাপ ইনবক্সে সেভ করা হয়েছে।",
+  "appUpdatesTitle": "অ্যাপ আপডেট",
+  "appUpdatesDesc": "আলাদা ইনস্টলার ছাড়া সরাসরি নতুন UI ও ফিচার আপডেট ইনস্টল করুন।",
+  "currentVersionLabel": "ইনস্টল করা সংস্করণ: v{version}",
+  "checkForUpdatesBtn": "আপডেট খুঁজুন",
+  "checkingForUpdatesLabel": "আপডেট খোঁজা হচ্ছে...",
+  "appUpToDateLabel": "আপনি সর্বশেষ সংস্করণে (v{version}) আছেন।",
+  "updateAvailableTitle": "নতুন আপডেট উপলব্ধ: v{version}",
+  "updateNowBtn": "আপডেট করুন",
+  "downloadingUpdateLabel": "আপডেট ডাউনলোড হচ্ছে... {percent}%",
+  "verifyingUpdateLabel": "ইনস্টলার যাচাই করা হচ্ছে...",
+  "installingUpdateLabel": "আপডেট ইনস্টল হচ্ছে ও অ্যাপ রিস্টার্ট হবে...",
+  "updateCheckFailedLabel": "আপডেট ব্যর্থ হয়েছে: {error}"
 }

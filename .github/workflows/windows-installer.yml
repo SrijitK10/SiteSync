@@ -7,7 +7,7 @@ on:
         description: 'Publish as GitHub Release'
         required: false
         type: boolean
-        default: false
+        default: true
       custom_tag:
         description: 'Custom Release Tag (e.g. v1.0.0)'
         required: false
@@ -18,6 +18,8 @@ on:
     paths:
       - app/**
       - .github/workflows/windows-installer.yml
+    tags:
+      - 'v*'
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -47,34 +49,55 @@ jobs:
       - name: Enable Windows desktop support
         run: flutter config --enable-windows-desktop
 
-      - name: Extract App Version from pubspec.yaml
+      - name: Extract App Version & Build Metadata
         id: get_version
         shell: pwsh
         run: |
           $pubspec = Get-Content pubspec.yaml -Raw
           if ($pubspec -match 'version:\s*([0-9]+\.[0-9]+\.[0-9]+)(\+([0-9]+))?') {
             $ver = $matches[1]
-            $buildNum = if ($matches[3]) { $matches[3] } else { "1" }
-            Write-Host "Detected app version: $ver+$buildNum"
-            "APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
-            "BUILD_NUMBER=$buildNum" | Out-File -FilePath $env:GITHUB_ENV -Append
-            "VERSION_TAG=v$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+            $pubBuild = if ($matches[3]) { [int]$matches[3] } else { 1 }
           } else {
-            Write-Host "Fallback to default version 1.0.0"
-            "APP_VERSION=1.0.0" | Out-File -FilePath $env:GITHUB_ENV -Append
-            "BUILD_NUMBER=1" | Out-File -FilePath $env:GITHUB_ENV -Append
-            "VERSION_TAG=v1.0.0" | Out-File -FilePath $env:GITHUB_ENV -Append
+            $ver = "1.0.0"
+            $pubBuild = 1
           }
+          $runNum = [int]$env:GITHUB_RUN_NUMBER
+          $buildNum = [Math]::Max($pubBuild, $runNum)
+
+          if ("${{ github.event.inputs.custom_tag }}" -ne "") {
+            $tag = "${{ github.event.inputs.custom_tag }}"
+          } elseif ("${{ github.ref }}".StartsWith("refs/tags/v")) {
+            $tag = "${{ github.ref_name }}"
+          } else {
+            $tag = "v$ver-build.$buildNum"
+          }
+
+          Write-Host "Detected app version: $ver+$buildNum (tag: $tag)"
+          "APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "BUILD_NUMBER=$buildNum" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "FULL_VERSION=$ver+$buildNum" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VERSION_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Install Flutter dependencies
         run: flutter pub get
+
+      - name: Analyze & run tests
+        run: |
+          flutter gen-l10n
+          flutter analyze --no-fatal-infos
+          flutter test
 
       - name: Build Windows release
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "build/windows/x64" | Out-Null
           Set-Content -Path "build/windows/x64/CMakeCache.txt" -Value "CMAKE_POLICY_VERSION_MINIMUM:STRING=3.5`r`n"
-          flutter build windows --release --build-name=$env:APP_VERSION --build-number=$env:BUILD_NUMBER
+          flutter build windows --release `
+            --build-name=$env:APP_VERSION `
+            --build-number=$env:BUILD_NUMBER `
+            --dart-define=APP_VERSION=$env:APP_VERSION `
+            --dart-define=APP_BUILD_NUMBER=$env:BUILD_NUMBER `
+            --dart-define=APP_COMMIT_SHA=$env:GITHUB_SHA
 
       - name: Verify Windows release output
         shell: pwsh
@@ -89,8 +112,10 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "build/windows-installer" | Out-Null
-          $zipPath = "build/windows-installer/RupayanSiteSync-Windows-Portable-v$env:APP_VERSION.zip"
+          $zipName = "RupayanSiteSync-Windows-Portable-v$env:FULL_VERSION.zip"
+          $zipPath = "build/windows-installer/$zipName"
           Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath $zipPath -Force
+          "PORTABLE_ZIP_NAME=$zipName" | Out-File -FilePath $env:GITHUB_ENV -Append
           Write-Host "Created portable archive: $zipPath"
 
       - name: Ensure Inno Setup is available
@@ -124,7 +149,8 @@ jobs:
         shell: pwsh
         run: |
           $iscc = $env:ISCC_PATH
-          & $iscc "/DMyAppVersion=$env:APP_VERSION" "windows\packaging\rupayan_sitesync_installer.iss"
+          $fileVer = "$env:APP_VERSION.$env:BUILD_NUMBER"
+          & $iscc "/DMyAppVersion=$env:FULL_VERSION" "/DMyAppFileVersion=$fileVer" "windows\packaging\rupayan_sitesync_installer.iss"
 
       - name: Verify installer output
         shell: pwsh
@@ -133,20 +159,42 @@ jobs:
           if (!(Test-Path $setupPath)) {
             throw "Expected $setupPath to exist after Inno Setup packaging"
           }
-          $versionedSetup = "build/windows-installer/RupayanSiteSyncSetup-v$env:APP_VERSION.exe"
+          $versionedSetup = "build/windows-installer/RupayanSiteSyncSetup-v$env:FULL_VERSION.exe"
           Copy-Item $setupPath $versionedSetup -Force
           Write-Host "Verified installer at $setupPath and created $versionedSetup"
 
-      - name: Generate Checksums
+      - name: Generate Checksums & Update Manifest
         shell: pwsh
         run: |
           $files = Get-ChildItem -Path "build/windows-installer" -Include *.exe, *.zip -Recurse
           $hashes = foreach ($file in $files) {
-            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash
+            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLower()
             "$hash  $($file.Name)"
           }
           $hashes | Out-File -FilePath "build/windows-installer/checksums-sha256.txt" -Encoding ascii
           Get-Content "build/windows-installer/checksums-sha256.txt"
+
+          $setupFile = Get-Item "build/windows-installer/RupayanSetup.exe"
+          $setupHash = (Get-FileHash -Path $setupFile.FullName -Algorithm SHA256).Hash.ToLower()
+          $zipFile = Get-Item "build/windows-installer/$env:PORTABLE_ZIP_NAME"
+          $zipHash = (Get-FileHash -Path $zipFile.FullName -Algorithm SHA256).Hash.ToLower()
+
+          $manifest = [ordered]@{
+            version = $env:APP_VERSION
+            buildNumber = [int]$env:BUILD_NUMBER
+            fullVersion = $env:FULL_VERSION
+            commitSha = $env:GITHUB_SHA
+            tagName = $env:VERSION_TAG
+            publishedAt = (Get-Date).ToUniversalTime().ToString("o")
+            installerAsset = "RupayanSetup.exe"
+            installerSize = $setupFile.Length
+            installerSha256 = $setupHash
+            portableAsset = $env:PORTABLE_ZIP_NAME
+            portableSha256 = $zipHash
+            releaseUrl = "https://github.com/${{ github.repository }}/releases/tag/$env:VERSION_TAG"
+          }
+          $manifest | ConvertTo-Json -Depth 4 | Out-File -FilePath "build/windows-installer/latest-windows.json" -Encoding utf8
+          Get-Content "build/windows-installer/latest-windows.json"
 
       - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v4
@@ -162,11 +210,13 @@ jobs:
           name: rupayan-windows-portable
           path: app/build/windows-installer/RupayanSiteSync-Windows-Portable-v*.zip
 
-      - name: Upload Checksums artifact
+      - name: Upload Checksums & Manifest artifact
         uses: actions/upload-artifact@v4
         with:
           name: rupayan-windows-checksums
-          path: app/build/windows-installer/checksums-sha256.txt
+          path: |
+            app/build/windows-installer/checksums-sha256.txt
+            app/build/windows-installer/latest-windows.json
 
       - name: Upload raw Windows release folder
         uses: actions/upload-artifact@v4
@@ -175,15 +225,18 @@ jobs:
           path: app/build/windows/x64/runner/Release/
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish_release == 'true'
+        if: github.event_name != 'workflow_dispatch' || github.event.inputs.publish_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.custom_tag || env.VERSION_TAG }}
-          name: Rupayan SiteSync ${{ env.APP_VERSION }}
+          tag_name: ${{ env.VERSION_TAG }}
+          name: Rupayan SiteSync ${{ env.FULL_VERSION }}
           draft: false
           prerelease: false
+          make_latest: true
+          generate_release_notes: true
           files: |
             app/build/windows-installer/RupayanSetup.exe
             app/build/windows-installer/RupayanSiteSyncSetup-v*.exe
             app/build/windows-installer/RupayanSiteSync-Windows-Portable-v*.zip
             app/build/windows-installer/checksums-sha256.txt
+            app/build/windows-installer/latest-windows.json
