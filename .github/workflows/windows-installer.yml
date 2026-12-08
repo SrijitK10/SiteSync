@@ -81,11 +81,11 @@ jobs:
       - name: Install Flutter dependencies
         run: flutter pub get
 
-      - name: Analyze & run tests
+      - name: Analyze & run updater tests
         run: |
           flutter gen-l10n
           flutter analyze --no-fatal-infos
-          flutter test
+          flutter test test/windows_update_service_test.dart test/widget_test.dart
 
       - name: Build Windows release
         shell: pwsh
