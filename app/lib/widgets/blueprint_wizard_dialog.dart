@@ -94,7 +94,7 @@ class _BlueprintWizardDialogState extends ConsumerState<BlueprintWizardDialog> {
 
     try {
       final radius = double.tryParse(_radiusController.text.trim()) ?? 200;
-      await apiClient.post(
+      final res = await apiClient.post(
         '/projects/clone-template',
         data: {
           'name': name,
@@ -108,7 +108,13 @@ class _BlueprintWizardDialogState extends ConsumerState<BlueprintWizardDialog> {
         },
       );
 
-      ref.invalidate(projectsProvider);
+      if (res.data is Map) {
+        await ref
+            .read(projectsProvider.notifier)
+            .upsertProject(Map<String, dynamic>.from(res.data as Map));
+      } else {
+        await ref.read(projectsProvider.notifier).refresh();
+      }
       if (mounted) Navigator.pop(context);
     } catch (e) {
       if (mounted) {
@@ -127,7 +133,8 @@ class _BlueprintWizardDialogState extends ConsumerState<BlueprintWizardDialog> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final projects = ref.watch(projectsProvider).asData?.value ?? const [];
+    final projects =
+        ref.watch(activeProjectsProvider).asData?.value ?? const [];
 
     return SafeArea(
       top: false,

@@ -356,22 +356,23 @@ export class UsersService {
     return Array.from(tokens);
   }
 
-  async findTokensByRoles(
+  private buildRoleFilterConditions(
     roles: string[],
     excludeUserId?: string,
-    projectId?: string,
     preferenceKey?: 'instant_critical' | 'daily_digest',
     excludeUserIds?: string[],
-  ): Promise<string[]> {
-    const andConditions: any[] = [
-      { role: { $in: roles } },
-      {
+    requireToken: boolean = false,
+  ): any[] {
+    const andConditions: any[] = [{ role: { $in: roles } }];
+
+    if (requireToken) {
+      andConditions.push({
         $or: [
           { fcm_token: { $nin: [null, ''] } },
           { 'fcm_tokens.0': { $exists: true } },
         ],
-      },
-    ];
+      });
+    }
 
     if (preferenceKey) {
       andConditions.push({
@@ -395,6 +396,49 @@ export class UsersService {
         andConditions.push({ _id: { $nin: excludedObjIds } });
       }
     }
+
+    return andConditions;
+  }
+
+  async findUsersByRoles(
+    roles: string[],
+    excludeUserId?: string,
+    _projectId?: string,
+    preferenceKey?: 'instant_critical' | 'daily_digest',
+    excludeUserIds?: string[],
+  ): Promise<User[]> {
+    if (!roles?.length) return [];
+    const andConditions = this.buildRoleFilterConditions(
+      roles,
+      excludeUserId,
+      preferenceKey,
+      excludeUserIds,
+      false,
+    );
+
+    const users = await this.userModel
+      .find({ $and: andConditions })
+      .select('id name phone email role fcm_token fcm_tokens notification_preferences')
+      .lean()
+      .exec();
+
+    return toCleanObjects<User>(users);
+  }
+
+  async findTokensByRoles(
+    roles: string[],
+    excludeUserId?: string,
+    projectId?: string,
+    preferenceKey?: 'instant_critical' | 'daily_digest',
+    excludeUserIds?: string[],
+  ): Promise<string[]> {
+    const andConditions = this.buildRoleFilterConditions(
+      roles,
+      excludeUserId,
+      preferenceKey,
+      excludeUserIds,
+      true,
+    );
 
     const users = await this.userModel
       .find({ $and: andConditions })

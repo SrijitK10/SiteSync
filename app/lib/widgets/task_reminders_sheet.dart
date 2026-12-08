@@ -130,6 +130,26 @@ class TaskRemindersSheet extends StatefulWidget {
     return lines.join('\n');
   }
 
+  static String _formatReminderFeedback(AppLocalizations l, dynamic rawData) {
+    if (rawData is Map) {
+      final usersCount = (rawData['notifiedUsersCount'] as num?)?.toInt() ?? 0;
+      final tasksCount = (rawData['tasksCount'] as num?)?.toInt() ?? 0;
+      final noTokenCount =
+          (rawData['usersWithoutPushTokenCount'] as num?)?.toInt() ?? 0;
+      if (usersCount == 0) {
+        final serverMsg = rawData['message']?.toString().trim();
+        if (serverMsg != null && serverMsg.isNotEmpty) return serverMsg;
+        return l.noPendingReminders;
+      }
+      final base = l.reminderSentSummary(usersCount, tasksCount);
+      if (noTokenCount > 0) {
+        return '$base ${l.reminderInboxOnlyNote(noTokenCount)}';
+      }
+      return base;
+    }
+    return l.reminderSentSuccess;
+  }
+
   /// Opens WhatsApp directly to [assignee]'s saved phone number with a
   /// structured update covering project, flat/area, task, status, and note.
   static Future<bool> launchTaskWhatsApp(
@@ -430,7 +450,7 @@ class TaskRemindersSheet extends StatefulWidget {
                                 : () async {
                                     setSheetState(() => isSending = true);
                                     try {
-                                      await apiClient.post(
+                                      final res = await apiClient.post(
                                         '/notifications/task-reminders/send',
                                         data: {
                                           'mode': 'task',
@@ -447,13 +467,17 @@ class TaskRemindersSheet extends StatefulWidget {
                                         },
                                       );
                                       sent = true;
+                                      final feedback = _formatReminderFeedback(
+                                        l,
+                                        res.data,
+                                      );
                                       if (sheetCtx.mounted) {
                                         Navigator.pop(sheetCtx);
                                       }
                                       rootMessenger.showSnackBar(
                                         SnackBar(
                                           backgroundColor: AppTheme.success,
-                                          content: Text(l.reminderSentSuccess),
+                                          content: Text(feedback),
                                         ),
                                       );
                                     } catch (e) {
@@ -630,14 +654,18 @@ class _TaskRemindersSheetState extends State<TaskRemindersSheet> {
     if (customMsg.isNotEmpty) payload['customMessage'] = customMsg;
 
     try {
-      await apiClient.post('/notifications/task-reminders/send', data: payload);
+      final res = await apiClient.post(
+        '/notifications/task-reminders/send',
+        data: payload,
+      );
       if (!mounted) return;
+      final feedback = TaskRemindersSheet._formatReminderFeedback(l, res.data);
       setState(() => _isSending = false);
       Navigator.pop(context);
       messenger.showSnackBar(
         SnackBar(
           backgroundColor: AppTheme.success,
-          content: Text(l.reminderSentSuccess),
+          content: Text(feedback),
         ),
       );
     } catch (e) {

@@ -12,6 +12,9 @@ describe('NotificationsService', () => {
   beforeEach(async () => {
     usersService = {
       findTokensByRoles: jest.fn().mockResolvedValue(['token-1', 'token-2']),
+      findUsersByRoles: jest.fn().mockResolvedValue([
+        { id: 'u-1', name: 'Raju', fcm_token: 'tok-u1', fcm_tokens: ['tok-u1'] },
+      ]),
       findUsersByIds: jest.fn().mockResolvedValue([
         { id: 'u-1', name: 'Raju', fcm_token: 'tok-u1', fcm_tokens: ['tok-u1'] },
         { id: 'u-2', name: 'Amit', fcm_token: null, fcm_tokens: [] },
@@ -136,7 +139,7 @@ describe('NotificationsService', () => {
     expect(res.pushSentCount).toBe(1);
     expect(dispatchSpy).toHaveBeenCalledWith(
       '🔴 High-Priority Task Assigned',
-      expect.stringContaining('Plastering 2nd Floor'),
+      expect.stringContaining('Flat 201 • Aster Greens'),
       ['tok-u1'],
       expect.objectContaining({
         type: 'task_assigned',
@@ -150,6 +153,52 @@ describe('NotificationsService', () => {
       expect.arrayContaining([
         expect.objectContaining({ user_id: 'u-1', type: 'task_assigned', push_status: 'sent' }),
         expect.objectContaining({ user_id: 'u-2', type: 'task_assigned', push_status: 'no_token' }),
+      ]),
+    );
+  });
+
+  it('persists role-based notifications to inbox and routes critical alerts to critical_alerts channel', async () => {
+    const dispatchSpy = jest
+      .spyOn<any, any>(service, 'dispatchMulticast')
+      .mockResolvedValue({ successCount: 1, failureCount: 0, invalidTokens: [] });
+
+    await service.sendNotification(
+      '🚨 Site Blocker Alert: Plastering (Aster Greens)',
+      '[MATERIAL_SHORTAGE] Raju reported a blocker on "Plastering" for Flat 201 in Aster Greens.',
+      ['super_admin', 'admin'],
+      'worker-1',
+      {
+        route: '/projects/proj-1',
+        taskId: 'task-42',
+        type: 'task_blocker',
+        priority: 'critical',
+        actorName: 'Raju',
+      },
+      'proj-1',
+    );
+
+    expect(usersService.findUsersByRoles).toHaveBeenCalledWith(
+      ['super_admin', 'admin'],
+      'worker-1',
+      'proj-1',
+      'instant_critical',
+      undefined,
+    );
+    expect(dispatchSpy).toHaveBeenCalledWith(
+      '🚨 Site Blocker Alert: Plastering (Aster Greens)',
+      expect.stringContaining('Flat 201 in Aster Greens'),
+      ['tok-u1'],
+      expect.objectContaining({ type: 'task_blocker', taskId: 'task-42' }),
+      'high',
+      'critical_alerts',
+    );
+    expect(mockUserNotificationRepo.insertMany).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          user_id: 'u-1',
+          type: 'task_blocker',
+          sender_name: 'Raju',
+        }),
       ]),
     );
   });

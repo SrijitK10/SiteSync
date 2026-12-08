@@ -12,9 +12,10 @@ class MainShellScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final user = ref.watch(authProvider).currentUser;
-    if (user == null) {
-      return child;
+    final auth = ref.watch(authProvider);
+    final user = auth.currentUser;
+    if (auth.isLoading || !auth.isAuthenticated || user == null) {
+      return const SizedBox.shrink();
     }
 
     final l = AppLocalizations.of(context)!;

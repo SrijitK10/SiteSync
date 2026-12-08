@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
@@ -11,6 +12,7 @@ import '../services/api_client.dart';
 import '../services/file_export.dart';
 import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
+import '../state/projects_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_text_field.dart';
 import '../widgets/notifications_inbox_sheet.dart';
@@ -64,15 +66,102 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   @override
   void initState() {
     super.initState();
+    final initialProjects = ref.read(projectsProvider).asData?.value;
+    if (initialProjects != null) {
+      _applyProjectsSnapshot(initialProjects);
+    }
     _fetchData();
   }
 
-  Future<void> _fetchData() async {
+  Map<String, dynamic> _projectCardStub(Map<String, dynamic> proj) {
+    final pid = (proj['id'] ?? proj['_id'] ?? '').toString();
+    return {
+      'project_id': pid,
+      'project_name': (proj['name'] ?? 'Project').toString(),
+      'location': (proj['location'] ?? '').toString(),
+      'accent_color': (proj['accent_color'] ?? '#1E3A8A').toString(),
+      'status': (proj['status'] ?? 'active').toString(),
+      'health_status': 'healthy',
+      'urgency_score': 0,
+      'overdue_tasks_count': 0,
+      'open_blockers_count': 0,
+      'pending_pos_count': 0,
+      'today_crew_total': 0,
+      'total_tasks': 0,
+      'completed_tasks': 0,
+      'completion_percentage': 0,
+      'completion_pct': 0,
+      'overdue_tasks': 0,
+      'open_blockers': 0,
+      'workers_today': 0,
+    };
+  }
+
+  void _applyProjectsSnapshot(List<Map<String, dynamic>> allProjects) {
+    final activeProjects =
+        allProjects.where((p) => !isProjectArchived(p)).toList();
+    final activeById = <String, Map<String, dynamic>>{};
+    for (final p in activeProjects) {
+      final id = (p['id'] ?? p['_id'] ?? '').toString();
+      if (id.isNotEmpty) activeById[id] = p;
+    }
+
+    final existingIds = <String>{};
+    final updatedCards = <Map<String, dynamic>>[];
+    for (final card in _projectCards) {
+      final pid = (card['project_id'] ?? card['id'] ?? '').toString();
+      final live = activeById[pid];
+      if (live == null) continue;
+      existingIds.add(pid);
+      updatedCards.add({
+        ...card,
+        'project_name': live['name'] ?? card['project_name'],
+        'location': live['location'] ?? card['location'],
+        'accent_color': live['accent_color'] ?? card['accent_color'],
+      });
+    }
+
+    for (final proj in activeProjects) {
+      final pid = (proj['id'] ?? proj['_id'] ?? '').toString();
+      if (pid.isNotEmpty && !existingIds.contains(pid)) {
+        updatedCards.insert(0, _projectCardStub(proj));
+      }
+    }
+
+    final updatedInbox = _approvalInbox.where((item) {
+      final pid = (item['project_id'] ?? '').toString();
+      return pid.isEmpty || activeById.containsKey(pid);
+    }).toList();
+
+    final updatedMilestones = _milestoneCalendar.where((m) {
+      final pid = (m['project_id'] ?? '').toString();
+      return pid.isEmpty || activeById.containsKey(pid);
+    }).toList();
+
+    final updatedActivity = _recentActivity.where((a) {
+      return a.projectId.isEmpty || activeById.containsKey(a.projectId);
+    }).toList();
+
+    _projectCards = updatedCards;
+    _approvalInbox = updatedInbox;
+    _milestoneCalendar = updatedMilestones;
+    _recentActivity = updatedActivity;
+    _summary = {
+      ..._summary,
+      'total_active_sites': updatedCards.length,
+      'active_projects': updatedCards.length,
+      'pending_approvals_count': updatedInbox.length,
+    };
+  }
+
+  Future<void> _fetchData({bool silent = false}) async {
     if (!mounted) return;
-    setState(() {
-      _isLoading = _recentActivity.isEmpty && _projectCards.isEmpty;
-      _errorMessage = null;
-    });
+    if (!silent) {
+      setState(() {
+        _isLoading = _recentActivity.isEmpty && _projectCards.isEmpty;
+        _errorMessage = null;
+      });
+    }
 
     final user = ref.read(authProvider).currentUser;
     final isAdmin = user?.role.isAdmin ?? false;
@@ -183,6 +272,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         _approvalInbox = inbox;
         _milestoneCalendar = milestones;
         _latestDailyDigest = digest;
+        final latestProjects = ref.read(projectsProvider).asData?.value;
+        if (latestProjects != null) {
+          _applyProjectsSnapshot(latestProjects);
+        }
         _isLoading = false;
       });
     } catch (e) {
@@ -237,6 +330,18 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final title = (item['title'] ?? '').toString();
     final poNumber = (item['data']?['po_number'] ?? 'PO-$reqId').toString();
 
+    final prevInbox = List<Map<String, dynamic>>.from(_approvalInbox);
+    final prevSummary = Map<String, dynamic>.from(_summary);
+    setState(() {
+      _approvalInbox = _approvalInbox
+          .where((entry) => entry['id'].toString() != reqId)
+          .toList();
+      _summary = {
+        ..._summary,
+        'pending_approvals_count': _approvalInbox.length,
+      };
+    });
+
     try {
       await apiClient.patch(
         '/materials/requests/$reqId/status',
@@ -256,9 +361,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           ),
         ),
       );
-      await _fetchData();
+      unawaited(_fetchData(silent: true));
     } catch (e) {
       if (mounted) {
+        setState(() {
+          _approvalInbox = prevInbox;
+          _summary = prevSummary;
+        });
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
@@ -307,7 +416,23 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                             );
                           }
                           if (ctx.mounted) Navigator.pop(ctx);
-                          await _fetchData();
+                          if (mounted) {
+                            setState(() {
+                              _approvalInbox = _approvalInbox
+                                  .where(
+                                    (entry) =>
+                                        entry['id'].toString() !=
+                                        item['id'].toString(),
+                                  )
+                                  .toList();
+                              _summary = {
+                                ..._summary,
+                                'pending_approvals_count':
+                                    _approvalInbox.length,
+                              };
+                            });
+                            unawaited(_fetchData(silent: true));
+                          }
                         } catch (e) {
                           setDialogState(() => submitting = false);
                           if (mounted) {
@@ -345,6 +470,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final user = ref.watch(authProvider).currentUser;
     final isAdmin = user?.role.isAdmin ?? false;
     final isWide = MediaQuery.sizeOf(context).width >= 640;
+
+    ref.listen<AsyncValue<List<Map<String, dynamic>>>>(
+      projectsProvider,
+      (_, next) {
+        final list = next.asData?.value;
+        if (list != null && mounted) {
+          setState(() => _applyProjectsSnapshot(list));
+          unawaited(_fetchData(silent: true));
+        }
+      },
+    );
 
     return Scaffold(
       appBar: AppBar(

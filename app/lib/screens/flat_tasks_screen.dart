@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -51,11 +52,13 @@ class _FlatTasksScreenState extends ConsumerState<FlatTasksScreen> {
     _loadInitialData();
   }
 
-  Future<void> _loadInitialData() async {
-    setState(() {
-      _isLoading = _tasks.isEmpty;
-      _loadError = null;
-    });
+  Future<void> _loadInitialData({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _isLoading = _tasks.isEmpty;
+        _loadError = null;
+      });
+    }
 
     try {
       final responses = await Future.wait([
@@ -124,14 +127,24 @@ class _FlatTasksScreenState extends ConsumerState<FlatTasksScreen> {
     final id = (task['id'] ?? task['_id'] ?? '').toString();
     if (id.isEmpty) return;
 
+    final prevTasks = List<Map<String, dynamic>>.from(_tasks);
+    setState(() {
+      _tasks = _tasks.map((t) {
+        final tid = (t['id'] ?? t['_id'] ?? '').toString();
+        if (tid == id) return {...t, 'status': newStatus};
+        return t;
+      }).toList();
+    });
+
     try {
       await apiClient.patch('/tasks/$id', data: {'status': newStatus});
       if (newStatus == 'completed' && !kIsWeb) {
         await TaskAttachmentsWidget.deleteLocalFiles(id);
       }
-      await _loadInitialData();
+      unawaited(_loadInitialData(silent: true));
     } catch (e) {
       if (mounted) {
+        setState(() => _tasks = prevTasks);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(extractErrorMessage(e))),
         );

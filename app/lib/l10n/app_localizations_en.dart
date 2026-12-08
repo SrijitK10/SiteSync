@@ -737,7 +737,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noNotificationsSubtitle =>
-      'Task assignments and reminders will appear here.';
+      'Task assignments, reminders, blockers, and site updates will appear here.';
 
   @override
   String get notifTypeUpdate => 'Update';
@@ -750,6 +750,24 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get notifTypeBlocker => 'Blocked';
+
+  @override
+  String get notifTypeCompleted => 'Completed';
+
+  @override
+  String get notifTypeNewTask => 'New Task';
+
+  @override
+  String get notifTypeMaterial => 'Materials';
+
+  @override
+  String get notifTypeProject => 'Project';
+
+  @override
+  String get notifTypePhoto => 'Site Photo';
+
+  @override
+  String get notifTypeReport => 'Report';
 
   @override
   String fromSender(String name) {
@@ -1955,4 +1973,26 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get taskTitleLabel => 'Task';
+
+  @override
+  String reminderSentSummary(int users, int tasks) {
+    String _temp0 = intl.Intl.pluralLogic(
+      users,
+      locale: localeName,
+      other: 'people',
+      one: 'person',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      tasks,
+      locale: localeName,
+      other: 'tasks',
+      one: 'task',
+    );
+    return 'Sent reminder to $users $_temp0 covering $tasks $_temp1.';
+  }
+
+  @override
+  String reminderInboxOnlyNote(int count) {
+    return '$count without push device — saved to their in-app inbox.';
+  }
 }

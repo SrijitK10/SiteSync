@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../l10n/app_localizations.dart';
-import '../services/api_client.dart';
 import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
 import '../state/projects_provider.dart';
@@ -57,11 +56,9 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
   ) async {
     final l = AppLocalizations.of(context)!;
     try {
-      await apiClient.patch(
-        '/projects/$projectId/archive',
-        data: {'archive': archive},
-      );
-      ref.invalidate(projectsProvider);
+      await ref
+          .read(projectsProvider.notifier)
+          .toggleArchive(projectId, archive);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -252,7 +249,8 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
-        titleSpacing: isWide ? 24 : 16,
+        centerTitle: false,
+        titleSpacing: isWide ? 24 : 12,
         title: Row(
           children: [
             Container(
@@ -267,12 +265,19 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                   : null,
               child: Image.asset(
                 'assets/images/rppl.png',
-                height: isWide ? 36 : 28,
+                height: isWide ? 36 : 26,
                 fit: BoxFit.contain,
               ),
             ),
-            const SizedBox(width: 12),
-            Text(l.navProjects, style: theme.textTheme.titleLarge),
+            SizedBox(width: isWide ? 12 : 8),
+            Flexible(
+              child: Text(
+                l.navProjects,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleLarge,
+              ),
+            ),
           ],
         ),
         actions: [
@@ -292,23 +297,29 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                     tooltip: l.createProject,
                     onPressed: () => BlueprintWizardDialog.show(context),
                   ),
-          if (canManageProjects)
+          if (canManageProjects && isWide)
             IconButton(
               icon: const Icon(Icons.people_outline),
               tooltip: l.manageUsers,
               onPressed: () => context.push('/users'),
             ),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: l.refresh,
-            onPressed: () {
-              ref.read(authProvider.notifier).refreshCurrentUser();
-              ref.invalidate(projectsProvider);
-            },
-          ),
+          if (isWide)
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: l.refresh,
+              onPressed: () {
+                ref.read(authProvider.notifier).refreshCurrentUser();
+                ref.read(projectsProvider.notifier).refresh();
+              },
+            ),
           PopupMenuButton<String>(
             onSelected: (value) async {
-              if (value == 'change_password') {
+              if (value == 'manage_users') {
+                context.push('/users');
+              } else if (value == 'refresh') {
+                ref.read(authProvider.notifier).refreshCurrentUser();
+                ref.read(projectsProvider.notifier).refresh();
+              } else if (value == 'change_password') {
                 _showChangePasswordDialog(context);
               } else if (value == 'settings') {
                 context.push('/settings');
@@ -317,6 +328,28 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
               }
             },
             itemBuilder: (context) => [
+              if (!isWide && canManageProjects)
+                PopupMenuItem(
+                  value: 'manage_users',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.people_outline, size: 20),
+                      const SizedBox(width: 10),
+                      Text(l.manageUsers),
+                    ],
+                  ),
+                ),
+              if (!isWide)
+                PopupMenuItem(
+                  value: 'refresh',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.refresh, size: 20),
+                      const SizedBox(width: 10),
+                      Text(l.refresh),
+                    ],
+                  ),
+                ),
               if (showPasswordActions)
                 PopupMenuItem(
                   value: 'change_password',
@@ -564,6 +597,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                                       itemBuilder: (context, index) {
                                         final project = filteredProjects[index];
                                         return _ProjectCard(
+                                          key: ValueKey(project['id']),
                                           project: project,
                                           canManageProjects: canManageProjects,
                                           onOpen: () =>
@@ -605,6 +639,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                                     itemBuilder: (context, index) {
                                       final project = filteredProjects[index];
                                       return _ProjectCard(
+                                        key: ValueKey(project['id']),
                                         project: project,
                                         canManageProjects: canManageProjects,
                                         onOpen: () =>
@@ -645,6 +680,7 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
 
 class _ProjectCard extends ConsumerWidget {
   const _ProjectCard({
+    super.key,
     required this.project,
     required this.canManageProjects,
     required this.onOpen,

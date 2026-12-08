@@ -54,6 +54,48 @@ export class ProjectsService {
     private readonly usersService: UsersService,
   ) {}
 
+  private async resolveActorNameSafe(userId?: string | null): Promise<string> {
+    if (!userId) return 'A team member';
+    try {
+      const q: any = this.usersRepository.find(buildIdFilter(userId));
+      const selected = typeof q?.select === 'function' ? q.select('id name') : q;
+      const leaned = typeof selected?.lean === 'function' ? selected.lean() : selected;
+      const users = typeof leaned?.exec === 'function' ? await leaned.exec() : await leaned;
+      const name = Array.isArray(users) ? users[0]?.name : users?.name;
+      return name ? String(name).trim() : 'A team member';
+    } catch {
+      return 'A team member';
+    }
+  }
+
+  private async resolveProjectNameSafe(projectId: string): Promise<string> {
+    try {
+      const q: any = this.projectsRepository.findOne(buildIdFilter(projectId));
+      if (!q) return 'Project';
+      const selected = typeof q?.select === 'function' ? q.select('id name') : q;
+      const leaned = typeof selected?.lean === 'function' ? selected.lean() : selected;
+      const project = typeof leaned?.exec === 'function' ? await leaned.exec() : await leaned;
+      return project?.name ? String(project.name).trim() : 'Project';
+    } catch {
+      return 'Project';
+    }
+  }
+
+  private formatImageStageLabel(stage?: string | null): string {
+    switch (String(stage || 'general').toLowerCase()) {
+      case 'before':
+        return 'before-work';
+      case 'during':
+        return 'in-progress';
+      case 'after':
+        return 'completed-work';
+      case 'blocker':
+        return 'blocker';
+      default:
+        return 'progress';
+    }
+  }
+
   async create(createProjectDto: any, userId: string): Promise<Project> {
     const projectId = randomUUID();
     const project = new this.projectsRepository({
@@ -64,13 +106,23 @@ export class ProjectsService {
     const savedProject = await project.save();
     const result = toCleanObject<Project>(savedProject);
 
+    const actorName = await this.resolveActorNameSafe(userId);
+    const projectName = result.name || 'Untitled Project';
+    const locationPart = result.location ? ` (${result.location})` : '';
+
     // Fire and forget notification
     this.notificationsService.sendNotification(
-      'New Project Added',
-      `${result.name || 'A new project'} has been added.`,
+      `New Project Added: ${projectName}`,
+      `${actorName} created project "${projectName}"${locationPart}.`,
       ['super_admin', 'admin'],
       userId,
-      { route: `/projects/${result.id}` },
+      {
+        route: `/projects/${result.id}`,
+        type: 'project_created',
+        projectId: result.id,
+        actorName,
+      },
+      result.id,
     );
 
     return result;
@@ -573,6 +625,31 @@ export class ProjectsService {
       if (taskDocs.length > 0) await this.tasksRepository.insertMany(taskDocs);
     }
 
+    const actorName = await this.resolveActorNameSafe(userId);
+    const templateLabel =
+      blueprintType === 'g_plus_4'
+        ? 'Residential (G+4)'
+        : blueprintType === 'commercial'
+          ? 'Commercial Fit-Out'
+          : blueprintType === 'clone_existing'
+            ? 'Cloned Project'
+            : 'Custom';
+    const locationPart = result.location ? ` at ${result.location}` : '';
+
+    this.notificationsService.sendNotification(
+      `New Project Added: ${name}`,
+      `${actorName} set up "${name}"${locationPart} using the ${templateLabel} template.`,
+      ['super_admin', 'admin'],
+      userId,
+      {
+        route: `/projects/${result.id}`,
+        type: 'project_created',
+        projectId: result.id,
+        actorName,
+      },
+      result.id,
+    );
+
     return result;
   }
 
@@ -751,12 +828,30 @@ export class ProjectsService {
         .catch(err => this.logger.warn(`Project image AI tagger background error: ${err.message}`));
     }
 
+    const [projectName, actorName] = await Promise.all([
+      this.resolveProjectNameSafe(projectId),
+      this.resolveActorNameSafe(userId),
+    ]);
+    const stageRaw = String(meta?.stage || 'general').toLowerCase();
+    const stageLabel = this.formatImageStageLabel(stageRaw);
+    const cleanCaption = caption ? caption.trim() : '';
+    const captionPart = cleanCaption ? `: "${cleanCaption}"` : '';
+    const offSiteNote = result.off_site_logged ? ' (Logged off-site)' : '';
+    const titlePrefix = stageRaw === 'blocker' ? 'Blocker Photo Uploaded' : 'Site Progress Photo';
+
     this.notificationsService.sendNotification(
-      'Progress Image Added',
-      `A new image has been uploaded to the project.`,
+      `${titlePrefix}: ${projectName}`,
+      `${actorName} uploaded a ${stageLabel} photo for ${projectName}${captionPart}${offSiteNote}.`,
       ['super_admin', 'admin', 'site_manager'],
       userId,
-      { route: `/projects/${projectId}` },
+      {
+        route: `/projects/${projectId}`,
+        type: 'progress_image',
+        projectId,
+        stage: stageRaw,
+        actorName,
+        priority: stageRaw === 'blocker' ? 'high' : 'normal',
+      },
       projectId,
     );
     return result;

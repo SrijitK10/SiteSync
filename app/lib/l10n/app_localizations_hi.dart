@@ -738,7 +738,8 @@ class AppLocalizationsHi extends AppLocalizations {
   String get noNotificationsTitle => 'कोई सूचना नहीं';
 
   @override
-  String get noNotificationsSubtitle => 'कार्य और रिमाइंडर यहाँ दिखेंगे।';
+  String get noNotificationsSubtitle =>
+      'नए कार्य, रिमाइंडर, रुकावटें और साइट अपडेट यहाँ दिखेंगे।';
 
   @override
   String get notifTypeUpdate => 'अपडेट';
@@ -751,6 +752,24 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get notifTypeBlocker => 'रुकावट';
+
+  @override
+  String get notifTypeCompleted => 'पूर्ण';
+
+  @override
+  String get notifTypeNewTask => 'नया कार्य';
+
+  @override
+  String get notifTypeMaterial => 'सामग्री';
+
+  @override
+  String get notifTypeProject => 'प्रोजेक्ट';
+
+  @override
+  String get notifTypePhoto => 'साइट फ़ोटो';
+
+  @override
+  String get notifTypeReport => 'रिपोर्ट';
 
   @override
   String fromSender(String name) {
@@ -1960,4 +1979,26 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get taskTitleLabel => 'कार्य';
+
+  @override
+  String reminderSentSummary(int users, int tasks) {
+    String _temp0 = intl.Intl.pluralLogic(
+      users,
+      locale: localeName,
+      other: 'लोगों',
+      one: 'व्यक्ति',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      tasks,
+      locale: localeName,
+      other: 'कार्यों',
+      one: 'कार्य',
+    );
+    return '$users $_temp0 को $tasks $_temp1 का रिमाइंडर भेजा गया।';
+  }
+
+  @override
+  String reminderInboxOnlyNote(int count) {
+    return '$count के पास पुश डिवाइस नहीं है — इन-ऐप इनबॉक्स में सहेजा गया।';
+  }
 }

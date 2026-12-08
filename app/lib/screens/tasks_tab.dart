@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -71,11 +72,13 @@ class _TasksTabState extends ConsumerState<TasksTab> {
     super.dispose();
   }
 
-  Future<void> _refreshData() async {
-    setState(() {
-      _isLoading = _projectTasks.isEmpty;
-      _loadError = null;
-    });
+  Future<void> _refreshData({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _isLoading = _projectTasks.isEmpty;
+        _loadError = null;
+      });
+    }
     try {
       final responses = await Future.wait([
         apiClient.get('/flats?projectId=${widget.projectId}'),
@@ -140,14 +143,25 @@ class _TasksTabState extends ConsumerState<TasksTab> {
     final taskId = (task['id'] ?? task['_id'] ?? '').toString();
     if (taskId.isEmpty) return;
 
+    final prevTasks = List<dynamic>.from(_projectTasks);
+    setState(() {
+      _projectTasks = _projectTasks.map((t) {
+        if (t is Map && (t['id'] ?? t['_id'])?.toString() == taskId) {
+          return {...t, 'status': targetStatus};
+        }
+        return t;
+      }).toList();
+    });
+
     try {
       await apiClient.patch('/tasks/$taskId', data: {'status': targetStatus});
       if (targetStatus == 'completed' && !kIsWeb) {
         await TaskAttachmentsWidget.deleteLocalFiles(taskId);
       }
-      await _refreshData();
+      unawaited(_refreshData(silent: true));
     } catch (e) {
       if (mounted) {
+        setState(() => _projectTasks = prevTasks);
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
@@ -246,7 +260,7 @@ class _TasksTabState extends ConsumerState<TasksTab> {
                         if (title.isEmpty) return;
                         setDialogState(() => submitting = true);
                         try {
-                          await apiClient.post(
+                          final res = await apiClient.post(
                             '/milestones',
                             data: {
                               'projectId': widget.projectId,
@@ -258,8 +272,16 @@ class _TasksTabState extends ConsumerState<TasksTab> {
                               'status': 'pending',
                             },
                           );
+                          if (res.data is Map && mounted) {
+                            setState(() {
+                              _milestones = [
+                                ..._milestones,
+                                Map<String, dynamic>.from(res.data as Map),
+                              ];
+                            });
+                          }
                           if (ctx.mounted) Navigator.pop(ctx);
-                          await _refreshData();
+                          unawaited(_refreshData(silent: true));
                         } catch (e) {
                           setDialogState(() => submitting = false);
                           if (mounted) {
@@ -426,12 +448,44 @@ class _TasksTabState extends ConsumerState<TasksTab> {
                                               : (mStatus == 'pending'
                                                     ? 'in_progress'
                                                     : 'completed');
-                                          await apiClient.patch(
-                                            '/milestones/$mId',
-                                            data: {'status': next},
-                                          );
-                                          await _refreshData();
+                                          final prevMilestones =
+                                              List<dynamic>.from(_milestones);
+                                          setState(() {
+                                            _milestones = _milestones.map((item) {
+                                              if (item is Map &&
+                                                  (item['id'] ?? item['_id'])
+                                                          ?.toString() ==
+                                                      mId) {
+                                                return {...item, 'status': next};
+                                              }
+                                              return item;
+                                            }).toList();
+                                          });
                                           setSheetState(() {});
+                                          try {
+                                            await apiClient.patch(
+                                              '/milestones/$mId',
+                                              data: {'status': next},
+                                            );
+                                            unawaited(_refreshData(silent: true));
+                                          } catch (e) {
+                                            if (mounted) {
+                                              setState(
+                                                () =>
+                                                    _milestones = prevMilestones,
+                                              );
+                                              setSheetState(() {});
+                                              ScaffoldMessenger.of(
+                                                context,
+                                              ).showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    extractErrorMessage(e),
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          }
                                         },
                                         child: Text(
                                           TaskViewHelpers.statusLabel(
@@ -476,11 +530,46 @@ class _TasksTabState extends ConsumerState<TasksTab> {
                                             ),
                                           );
                                           if (ok == true) {
-                                            await apiClient.delete(
-                                              '/milestones/$mId',
-                                            );
-                                            await _refreshData();
+                                            final prevMilestones =
+                                                List<dynamic>.from(_milestones);
+                                            setState(() {
+                                              _milestones = _milestones
+                                                  .where(
+                                                    (item) =>
+                                                        !(item is Map &&
+                                                            (item['id'] ??
+                                                                        item['_id'])
+                                                                    ?.toString() ==
+                                                                mId),
+                                                  )
+                                                  .toList();
+                                            });
                                             setSheetState(() {});
+                                            try {
+                                              await apiClient.delete(
+                                                '/milestones/$mId',
+                                              );
+                                              unawaited(
+                                                _refreshData(silent: true),
+                                              );
+                                            } catch (e) {
+                                              if (mounted) {
+                                                setState(
+                                                  () => _milestones =
+                                                      prevMilestones,
+                                                );
+                                                setSheetState(() {});
+                                                ScaffoldMessenger.of(
+                                                  context,
+                                                ).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      extractErrorMessage(e),
+                                                    ),
+                                                  ),
+                                                );
+                                              }
+                                            }
                                           }
                                         },
                                       ),

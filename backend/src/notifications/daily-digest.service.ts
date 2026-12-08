@@ -253,11 +253,12 @@ export class DailyDigestService implements OnModuleInit, OnModuleDestroy {
 
     // 11. Dispatch Tiered Push Alert to Admins & Super Admins
     await this.notificationsService.sendDailyDigestAlert({
-      title: `🌙 SiteSync 8:00 PM Briefing`,
-      body: summary.length > 180 ? `${summary.slice(0, 177)}...` : summary,
+      title: `🌙 SiteSync 8:00 PM Briefing (${dateStr})`,
+      body: summary.length > 320 ? `${summary.slice(0, 317)}...` : summary,
       digestId: saved.id,
       data: {
         date: dateStr,
+        route: '/dashboard',
         total_crew: String(totalCrew),
         tasks_completed: String(completedTasksToday.length),
       },

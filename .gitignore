@@ -47,3 +47,7 @@ task.md
 implementation_plan.md
 walkthrough.md
 app/flutter_sdk
+.agents
+.claude
+.impeccable
+DESIGN.md

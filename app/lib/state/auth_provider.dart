@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/api_client.dart';
 import '../models/user_role.dart';
 import '../services/notification_service.dart';
+import 'projects_provider.dart';
 
 const _kCachedUserKey = 'cached_user';
 
@@ -47,12 +48,34 @@ class AuthNotifier extends Notifier<AuthState> {
     return AuthState(isLoading: true);
   }
 
+  bool _isJwtExpired(String token) {
+    try {
+      final parts = token.split('.');
+      if (parts.length != 3) return true;
+      final normalized = base64Url.normalize(parts[1]);
+      final payloadJson = utf8.decode(base64Url.decode(normalized));
+      final payload = jsonDecode(payloadJson);
+      if (payload is! Map) return true;
+      final exp = payload['exp'];
+      if (exp is num) {
+        final expiry = DateTime.fromMillisecondsSinceEpoch(
+          (exp * 1000).round(),
+          isUtc: true,
+        );
+        return DateTime.now().toUtc().isAfter(expiry);
+      }
+      return false;
+    } catch (_) {
+      return true;
+    }
+  }
+
   Future<void> _tryRestoreSession() async {
     final prefs = await SharedPreferences.getInstance();
     final token = await getJwt();
 
-    if (token == null) {
-      state = AuthState();
+    if (token == null || token.isEmpty || _isJwtExpired(token)) {
+      await _clearStoredSession();
       return;
     }
 
@@ -127,8 +150,10 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 
   Future<void> _clearStoredSession() async {
+    final previousUserId = state.currentUser?.id;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kCachedUserKey);
+    await ProjectsNotifier.clearCacheForUser(prefs, previousUserId);
     await setJwt(null);
     state = AuthState();
   }

@@ -370,6 +370,23 @@ export class MaterialsService {
 
   // ── Material Requests ──
 
+  private formatFlatOrArea(populated: any, fallbackAreaName?: string | null): string {
+    const rawFlat = String(populated?.flat?.flat_number || fallbackAreaName || '').trim();
+    if (!rawFlat) return '';
+    if (populated?.flat?.area_type === 'common_area') return ` for ${rawFlat}`;
+    if (/^(flat|unit|shop|floor|block|room|lobby|terrace|roof|garage|parking|common)/i.test(rawFlat)) {
+      return ` for ${rawFlat}`;
+    }
+    return ` for Flat ${rawFlat}`;
+  }
+
+  private formatShortDate(rawDate: any): string | null {
+    if (!rawDate) return null;
+    const d = new Date(rawDate);
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  }
+
   async createRequest(
     dto: any,
     user: { id: string; name?: string; role?: string },
@@ -479,10 +496,15 @@ export class MaterialsService {
     // Send Push Notification to all Admins and Super Admins
     try {
       const projectName = populated.project?.name || 'Project';
-      const areaInfo = populated.flat ? ` for Flat ${populated.flat.flat_number}` : (dto.area_name ? ` for ${dto.area_name}` : '');
+      const areaInfo = this.formatFlatOrArea(populated, dto.area_name);
       const taskInfo = taskTitle ? ` (Task: ${taskTitle})` : '';
-      const title = `🚨 Material Request: ${populated.item_name}`;
-      const body = `${populated.quantity} ${populated.unit} needed${taskInfo}${areaInfo} in ${projectName}. Urgency: ${urgency.toUpperCase()}. Requested by ${user.name || 'Site Staff'}.`;
+      const requiredByStr = this.formatShortDate(populated.required_by);
+      const requiredPart = requiredByStr ? ` Required by ${requiredByStr}.` : '';
+      const requesterName = populated.requestedBy?.name || user.name || 'Site Staff';
+      const vendorPart = populated.vendor_name ? ` Vendor: ${populated.vendor_name}.` : '';
+      const notesPart = populated.notes ? ` Note: "${String(populated.notes).trim()}"` : '';
+      const title = `🚨 Material Request: ${populated.quantity} ${populated.unit} ${populated.item_name} (${projectName})`;
+      const body = `${requesterName} requested ${populated.quantity} ${populated.unit} of ${populated.item_name}${areaInfo} in ${projectName}${taskInfo}. Urgency: ${urgency.toUpperCase()}.${requiredPart}${vendorPart}${notesPart}`;
 
       await this.notificationsService.sendNotification(
         title,
@@ -493,7 +515,10 @@ export class MaterialsService {
           route: `/projects/${projectId}`,
           requestId: id,
           taskId: taskId || '',
+          projectId,
           type: 'material_request',
+          priority: urgency === 'urgent' || urgency === 'high' ? 'critical' : 'high',
+          actorName: requesterName,
         },
         projectId,
       );
@@ -581,6 +606,63 @@ export class MaterialsService {
 
     if (!updated) throw new NotFoundException('Material request not found');
     const [populated] = await this.populateRequests([updated]);
+
+    if (
+      request.requested_by &&
+      request.requested_by !== user.id &&
+      typeof (this.notificationsService as any).sendToUsers === 'function'
+    ) {
+      try {
+        const actorName = user.name || 'Admin';
+        const projectName = populated.project?.name || 'Project';
+        const areaInfo = this.formatFlatOrArea(populated);
+        const qtyItem = `${populated.quantity} ${populated.unit} of ${populated.item_name}`;
+        const poPart = populated.po_number ? ` (PO: ${populated.po_number})` : '';
+        const notePart = notes ? ` Note: "${notes.trim()}"` : '';
+
+        let notifTitle = `Order Updated: ${populated.item_name}`;
+        let notifBody = `Your request for ${qtyItem}${areaInfo} in ${projectName} was updated to ${status} by ${actorName}.${notePart}`;
+        let notifType = 'material_update';
+
+        if (status === MaterialRequestStatus.APPROVED) {
+          notifTitle = `Material Approved: ${populated.item_name}${poPart}`;
+          notifBody = `${actorName} approved your request for ${qtyItem}${areaInfo} in ${projectName}${poPart}.${notePart}`;
+          notifType = 'material_approved';
+        } else if (status === MaterialRequestStatus.ORDERED) {
+          notifTitle = `Material Ordered: ${populated.item_name}`;
+          notifBody = `${qtyItem}${areaInfo} for ${projectName} has been marked as ordered by ${actorName}.${notePart}`;
+          notifType = 'material_ordered';
+        } else if (status === MaterialRequestStatus.REJECTED) {
+          notifTitle = `Material Request Rejected: ${populated.item_name}`;
+          notifBody = `${actorName} rejected your request for ${qtyItem}${areaInfo} in ${projectName}.${notePart}`;
+          notifType = 'material_rejected';
+        }
+
+        await this.notificationsService.sendToUsers({
+          userIds: [request.requested_by],
+          title: notifTitle,
+          body: notifBody,
+          type: notifType,
+          projectId: populated.project_id || null,
+          flatId: populated.flat_id || null,
+          taskId: populated.task_id || null,
+          route: `/projects/${populated.project_id || ''}`,
+          senderId: user.id,
+          senderName: actorName,
+          priority: 'high',
+          channelId: 'high_importance_channel',
+          metadata: {
+            request_id: populated.id,
+            status,
+            po_number: populated.po_number || null,
+            project_name: projectName,
+          },
+        });
+      } catch (err) {
+        this.logger.warn(`Failed to notify requester of status change for ${id}`, err);
+      }
+    }
+
     return populated;
   }
 
@@ -656,9 +738,15 @@ export class MaterialsService {
 
     // Notify admins & managers that materials arrived
     try {
-      const taskStr = populated.task?.title || populated.task_title ? ` for "${populated.task?.title || populated.task_title}"` : '';
-      const title = `📦 Materials Delivered: ${populated.item_name}`;
-      const body = `${populated.quantity} ${populated.unit} delivered on site${taskStr}. Receipt recorded by ${user.name || 'Site Staff'}.`;
+      const projectName = populated.project?.name || 'Project';
+      const areaInfo = this.formatFlatOrArea(populated);
+      const taskTitle = populated.task?.title || populated.task_title;
+      const taskStr = taskTitle ? ` for task "${taskTitle}"` : '';
+      const poStr = populated.po_number ? ` (${populated.po_number})` : '';
+      const actorName = user.name || 'Site Staff';
+      const receiptNote = populated.receipt_note ? ` Note: "${String(populated.receipt_note).trim()}"` : '';
+      const title = `📦 Materials Delivered: ${populated.quantity} ${populated.unit} ${populated.item_name} (${projectName})`;
+      const body = `${populated.quantity} ${populated.unit} of ${populated.item_name} delivered${areaInfo} in ${projectName}${taskStr}${poStr}. Receipt recorded by ${actorName}.${receiptNote}`;
 
       await this.notificationsService.sendNotification(
         title,
@@ -669,7 +757,9 @@ export class MaterialsService {
           route: `/projects/${populated.project_id || ''}`,
           requestId: id,
           taskId: populated.task_id || '',
+          projectId: populated.project_id || '',
           type: 'material_delivered',
+          actorName,
         },
         populated.project_id,
       );

@@ -114,7 +114,9 @@ class _PinDeleteDialogState extends ConsumerState<PinDeleteDialog> {
         },
       );
 
-      ref.invalidate(projectsProvider);
+      await ref
+          .read(projectsProvider.notifier)
+          .removeProject(widget.projectId);
       if (mounted) {
         Navigator.pop(context, true);
         ScaffoldMessenger.of(context).showSnackBar(

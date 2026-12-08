@@ -78,7 +78,9 @@ export class NotificationsService {
   ) {}
 
   /**
-   * General role-based notification dispatch (Backwards compatible)
+   * General role-based notification dispatch (Backwards compatible).
+   * Persists in-app inbox notifications when user records are available and routes
+   * FCM pushes to the appropriate notification channel and priority.
    */
   async sendNotification(
     title: string,
@@ -90,6 +92,87 @@ export class NotificationsService {
     excludeUserIds?: string[],
   ) {
     try {
+      const type = String(data?.type || 'general');
+      const rawPriority = String(data?.priority || '').toLowerCase();
+      const priority: 'high' | 'normal' =
+        rawPriority === 'normal'
+          ? 'normal'
+          : rawPriority === 'high' || rawPriority === 'critical'
+            ? 'high'
+            : type === 'daily_digest' || type === 'weekly_report_ready'
+              ? 'normal'
+              : 'high';
+
+      const channelId =
+        data?.channelId ||
+        (type === 'task_assigned' ||
+        type === 'task_reminder' ||
+        type === 'task_created' ||
+        type === 'task_completed'
+          ? 'task_notifications'
+          : type === 'task_blocker' || type === 'material_request'
+            ? 'critical_alerts'
+            : type === 'daily_digest' || type === 'weekly_report_ready'
+              ? 'daily_digest'
+              : 'high_importance_channel');
+
+      if (typeof (this.usersService as any).findUsersByRoles === 'function') {
+        const preferenceKey =
+          type === 'task_blocker'
+            ? 'instant_critical'
+            : type === 'daily_digest' || type === 'weekly_report_ready'
+              ? 'daily_digest'
+              : undefined;
+
+        const users = await this.usersService.findUsersByRoles(
+          recipientRoles,
+          excludeUserId,
+          projectId,
+          preferenceKey,
+          excludeUserIds,
+        );
+
+        const userIds = Array.from(
+          new Set(
+            (users || [])
+              .map(u => String(u.id || (u as any)._id || '').trim())
+              .filter(Boolean),
+          ),
+        );
+
+        if (userIds.length === 0) {
+          this.logger.log(`No recipients found for roles ${recipientRoles.join(', ')}`);
+          return;
+        }
+
+        const stringData: Record<string, string> = {};
+        if (data && typeof data === 'object') {
+          for (const [k, v] of Object.entries(data)) {
+            if (v !== undefined && v !== null) {
+              stringData[k] = String(v);
+            }
+          }
+        }
+
+        await this.sendToUsers({
+          userIds,
+          title,
+          body,
+          type,
+          taskId: data?.taskId || data?.task_id || null,
+          projectId: projectId || data?.projectId || data?.project_id || null,
+          flatId: data?.flatId || data?.flat_id || null,
+          route: data?.route || (projectId ? `/projects/${projectId}` : '/projects'),
+          senderId: excludeUserId || null,
+          senderName: data?.actorName || data?.senderName || null,
+          priority,
+          channelId,
+          data: stringData,
+          metadata: data && typeof data === 'object' ? data : {},
+        });
+        return;
+      }
+
       const tokens = await this.usersService.findTokensByRoles(
         recipientRoles,
         excludeUserId,
@@ -103,7 +186,7 @@ export class NotificationsService {
         return;
       }
 
-      await this.dispatchMulticast(title, body, tokens, data);
+      await this.dispatchMulticast(title, body, tokens, data, priority, channelId);
     } catch (error) {
       this.logger.error('Error sending notification:', error);
     }
@@ -293,8 +376,11 @@ export class NotificationsService {
 
     const taskTitle = String(task.title || 'Untitled Task').trim();
     const projectName = String(task.project?.name || '').trim();
-    const flatLabel = String(task.flat?.flat_number || task.area_name || '').trim();
+    const rawFlat = String(task.flat?.flat_number || task.area_name || '').trim();
+    const flatLabel = this.formatLocationLabel(rawFlat, task.flat?.area_type || task.area_type);
+    const milestoneName = String(task.milestone_name || '').trim();
     const priority = String(task.priority || 'medium').toLowerCase();
+    const priorityLabel = this.formatPriorityLabel(priority);
     const dueStr = this.formatShortDate(task.due_date);
 
     const contextParts: string[] = [];
@@ -306,13 +392,12 @@ export class NotificationsService {
 
     const details: string[] = [];
     if (contextParts.length > 0) details.push(contextParts.join(' • '));
+    if (milestoneName) details.push(milestoneName);
+    details.push(`${priorityLabel} Priority`);
     if (dueStr) details.push(`Due ${dueStr}`);
-    if (assignedByName) details.push(`By ${assignedByName}`);
+    if (assignedByName) details.push(`Assigned by ${assignedByName}`);
 
-    const body =
-      details.length > 0
-        ? `You have been assigned "${taskTitle}" (${details.join(' | ')}).`
-        : `You have been assigned "${taskTitle}".`;
+    const body = `You have been assigned "${taskTitle}" (${details.join(' | ')}).`;
 
     const route = `/my-tasks?taskId=${encodeURIComponent(String(task.id || ''))}`;
 
@@ -334,6 +419,7 @@ export class NotificationsService {
         task_title: taskTitle,
         project_name: projectName || null,
         flat_number: flatLabel || null,
+        milestone_name: milestoneName || null,
         priority,
         due_date: task.due_date || null,
         status: task.status || 'todo',
@@ -494,6 +580,27 @@ export class NotificationsService {
       this.logger.log(`[Tiered Daily Digest] 8:00 PM briefing alert dispatched to ${tokens.length} devices.`);
     } catch (error) {
       this.logger.error('[Tiered Daily Digest] Error dispatching daily digest:', error);
+    }
+  }
+
+  private formatLocationLabel(rawLabel?: string | null, areaType?: string | null): string {
+    const clean = String(rawLabel || '').trim();
+    if (!clean) return '';
+    if (areaType === 'common_area') return clean;
+    if (/^(flat|unit|shop|floor|block|room|lobby|terrace|roof|garage|parking|common)/i.test(clean)) {
+      return clean;
+    }
+    return `Flat ${clean}`;
+  }
+
+  private formatPriorityLabel(priority?: string | null): string {
+    switch (String(priority || 'medium').toLowerCase()) {
+      case 'high':
+        return 'High';
+      case 'low':
+        return 'Low';
+      default:
+        return 'Normal';
     }
   }
 

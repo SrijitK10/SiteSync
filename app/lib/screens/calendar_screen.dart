@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -37,11 +38,13 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
 
   DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
-  Future<void> _fetchTasks() async {
-    setState(() {
-      _isLoading = _tasks.isEmpty;
-      _loadError = null;
-    });
+  Future<void> _fetchTasks({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _isLoading = _tasks.isEmpty;
+        _loadError = null;
+      });
+    }
     try {
       final res = await apiClient.get('/tasks?projectId=${widget.projectId}');
       if (!mounted) return;
@@ -104,14 +107,24 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     final id = (task['id'] ?? task['_id'] ?? '').toString();
     if (id.isEmpty) return;
 
+    final prevTasks = List<Map<String, dynamic>>.from(_tasks);
+    setState(() {
+      _tasks = _tasks.map((t) {
+        final tid = (t['id'] ?? t['_id'] ?? '').toString();
+        if (tid == id) return {...t, 'status': newStatus};
+        return t;
+      }).toList();
+    });
+
     try {
       await apiClient.patch('/tasks/$id', data: {'status': newStatus});
       if (newStatus == 'completed' && !kIsWeb) {
         await TaskAttachmentsWidget.deleteLocalFiles(id);
       }
-      await _fetchTasks();
+      unawaited(_fetchTasks(silent: true));
     } catch (e) {
       if (mounted) {
+        setState(() => _tasks = prevTasks);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(extractErrorMessage(e))),
         );

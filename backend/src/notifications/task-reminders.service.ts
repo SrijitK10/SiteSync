@@ -529,6 +529,34 @@ export class TaskRemindersService {
     return Array.from(ids).filter(Boolean);
   }
 
+  private formatFlatLabel(rawLabel?: string | null): string {
+    const clean = String(rawLabel || '').trim();
+    if (!clean) return '';
+    if (/^(flat|unit|shop|floor|block|room|lobby|terrace|roof|garage|parking|common)/i.test(clean)) {
+      return clean;
+    }
+    return `Flat ${clean}`;
+  }
+
+  private formatTaskStatusLabel(status?: string | null): string {
+    switch (String(status || 'todo').toLowerCase()) {
+      case 'in_progress':
+        return 'In Progress';
+      case 'completed':
+        return 'Completed';
+      default:
+        return 'Not Started';
+    }
+  }
+
+  private formatTaskContext(task: ReminderTaskItem): string {
+    const parts: string[] = [];
+    const flatLabel = this.formatFlatLabel(task.flat_number);
+    if (flatLabel) parts.push(flatLabel);
+    if (task.project_name) parts.push(task.project_name);
+    return parts.join(' • ');
+  }
+
   private buildRecipientNotificationPayload(params: {
     recipient: ReminderRecipientPreview;
     senderName: string;
@@ -548,23 +576,31 @@ export class TaskRemindersService {
     if (tasks.length === 1) {
       const t = tasks[0];
       const title = t.is_overdue
-        ? '⏰ Overdue Task Reminder'
-        : '⏰ Task Reminder';
+        ? `⏰ Overdue Task: ${t.title}`
+        : `⏰ Task Reminder: ${t.title}`;
 
-      const contextParts: string[] = [];
-      if (t.flat_number) contextParts.push(t.flat_number);
-      if (t.project_name) contextParts.push(t.project_name);
-      const contextStr = contextParts.length ? ` (${contextParts.join(' • ')})` : '';
+      const contextText = this.formatTaskContext(t);
+      const contextStr = contextText ? ` (${contextText})` : '';
+      const statusLabel = this.formatTaskStatusLabel(t.status);
+      const priorityLabel =
+        String(t.priority || '').toLowerCase() === 'high' ? 'High Priority' : '';
 
-      const dueStr = t.due_date
-        ? t.is_overdue
-          ? ` [Overdue since ${t.due_date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}]`
-          : ` [Due ${t.due_date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}]`
-        : '';
+      const metaParts: string[] = [`Status: ${statusLabel}`];
+      if (priorityLabel) metaParts.push(priorityLabel);
+      if (t.due_date) {
+        const formattedDue = t.due_date.toLocaleDateString('en-IN', {
+          day: 'numeric',
+          month: 'short',
+        });
+        metaParts.push(
+          t.is_overdue ? `Overdue since ${formattedDue}` : `Due ${formattedDue}`,
+        );
+      }
+      const metaStr = ` [${metaParts.join(' • ')}]`;
 
       const body = customMessage
-        ? `${senderName}: "${customMessage}" — Task: "${t.title}"${contextStr}${dueStr}.`
-        : `Reminder from ${senderName}: Please update "${t.title}"${contextStr}${dueStr}.`;
+        ? `${senderName}: "${customMessage}" — Task: "${t.title}"${contextStr}${metaStr}.`
+        : `Reminder from ${senderName}: Please update "${t.title}"${contextStr}${metaStr}.`;
 
       return {
         title,
@@ -577,6 +613,7 @@ export class TaskRemindersService {
     }
 
     const overdueCount = recipient.overdueCount;
+    const highPriorityCount = recipient.highPriorityCount;
     const title =
       overdueCount > 0
         ? `⏰ Reminder: ${tasks.length} Assigned Tasks (${overdueCount} Overdue)`
@@ -584,15 +621,25 @@ export class TaskRemindersService {
 
     const previewNames = tasks
       .slice(0, 3)
-      .map(t => `"${t.title}"`)
+      .map(t => {
+        const ctx = this.formatTaskContext(t);
+        const tag = t.is_overdue ? ', Overdue' : '';
+        return ctx ? `"${t.title}" (${ctx}${tag})` : `"${t.title}"${tag ? ` (${tag.slice(2)})` : ''}`;
+      })
       .join(', ');
     const remainingCount = tasks.length - 3;
     const tasksSummary =
       remainingCount > 0 ? `${previewNames} +${remainingCount} more` : previewNames;
 
+    const breakdownParts: string[] = [];
+    if (overdueCount > 0) breakdownParts.push(`${overdueCount} overdue`);
+    if (highPriorityCount > 0) breakdownParts.push(`${highPriorityCount} high priority`);
+    const breakdownStr =
+      breakdownParts.length > 0 ? ` (${breakdownParts.join(', ')})` : '';
+
     const body = customMessage
-      ? `${senderName}: "${customMessage}" — Your tasks (${tasks.length}): ${tasksSummary}.`
-      : `Reminder from ${senderName}: You have ${tasks.length} assigned tasks${overdueCount > 0 ? ` (${overdueCount} overdue)` : ''}: ${tasksSummary}.`;
+      ? `${senderName}: "${customMessage}" — ${tasks.length} tasks${breakdownStr}: ${tasksSummary}.`
+      : `Reminder from ${senderName}: You have ${tasks.length} pending tasks${breakdownStr} — ${tasksSummary}.`;
 
     const distinctProjects = Array.from(
       new Set(tasks.map(t => t.project_id).filter(Boolean)),

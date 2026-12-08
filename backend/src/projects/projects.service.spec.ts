@@ -147,6 +147,27 @@ describe('ProjectsService', () => {
     });
   });
 
+  describe('findAll', () => {
+    it('excludes archived projects by default', async () => {
+      await service.findAll('user-1', 'admin');
+      expect(mockProjectsRepo.find).toHaveBeenCalledWith({
+        status: { $ne: 'archived' },
+      });
+    });
+
+    it('filters only archived projects when status=archived', async () => {
+      await service.findAll('user-1', 'admin', 'archived');
+      expect(mockProjectsRepo.find).toHaveBeenCalledWith({
+        status: 'archived',
+      });
+    });
+
+    it('returns both active and archived projects when status=all', async () => {
+      await service.findAll('user-1', 'admin', 'all');
+      expect(mockProjectsRepo.find).toHaveBeenCalledWith({});
+    });
+  });
+
   describe('setArchived', () => {
     it('should toggle project status to archived', async () => {
       mockProjectsRepo.findOneAndUpdate.mockReturnValue({
@@ -161,6 +182,21 @@ describe('ProjectsService', () => {
 
       const updated = await service.setArchived('proj-1', true);
       expect(updated.status).toBe('archived');
+    });
+
+    it('should restore project status to active when archive=false', async () => {
+      mockProjectsRepo.findOneAndUpdate.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({
+            id: 'proj-1',
+            name: 'Rupayan Aster',
+            status: 'active',
+          }),
+        }),
+      });
+
+      const updated = await service.setArchived('proj-1', false);
+      expect(updated.status).toBe('active');
     });
   });
 

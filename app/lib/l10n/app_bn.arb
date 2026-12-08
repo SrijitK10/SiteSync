@@ -239,11 +239,17 @@
   "unreadCountPill": "{count}টি অপঠিত",
   "markAllRead": "সব পঠিত করুন",
   "noNotificationsTitle": "কোনো নোটিফিকেশন নেই",
-  "noNotificationsSubtitle": "কাজ ও রিমাইন্ডার এখানে দেখাবে।",
+  "noNotificationsSubtitle": "নতুন কাজ, রিমাইন্ডার, সমস্যা ও সাইট আপডেট এখানে দেখা যাবে।",
   "notifTypeUpdate": "আপডেট",
   "notifTypeAssigned": "নতুন কাজ",
   "notifTypeReminder": "রিমাইন্ডার",
   "notifTypeBlocker": "সমস্যা",
+  "notifTypeCompleted": "সম্পন্ন",
+  "notifTypeNewTask": "নতুন কাজ",
+  "notifTypeMaterial": "সামগ্রী",
+  "notifTypeProject": "প্রকল্প",
+  "notifTypePhoto": "সাইটের ছবি",
+  "notifTypeReport": "রিপোর্ট",
   "fromSender": "{name} থেকে",
   "justNow": "এইমাত্র",
   "minutesAgo": "{minutes} মি আগে",
@@ -628,5 +634,7 @@
   "allAssigneesOption": "সবাই",
   "noPhoneSavedMsg": "এই ব্যক্তির ফোন নম্বর সেভ করা নেই।",
   "notifyAndMessageTitle": "দায়িত্বপ্রাপ্তকে বিজ্ঞপ্তি বা বার্তা দিন",
-  "taskTitleLabel": "কাজ"
+  "taskTitleLabel": "কাজ",
+  "reminderSentSummary": "{users} জনকে {tasks}টি কাজের রিমাইন্ডার পাঠানো হয়েছে।",
+  "reminderInboxOnlyNote": "{count} জনের পুশ ডিভাইস নেই — ইন-অ্যাপ ইনবক্সে সেভ করা হয়েছে।"
 }

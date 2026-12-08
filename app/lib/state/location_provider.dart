@@ -16,7 +16,7 @@ final userLocationProvider = FutureProvider<Position?>((ref) async {
 /// Resolves the nearest active project based on GPS coordinates
 final nearestProjectProvider = Provider<Map<String, dynamic>?>((ref) {
   final posAsync = ref.watch(userLocationProvider);
-  final projectsAsync = ref.watch(projectsProvider);
+  final projectsAsync = ref.watch(activeProjectsProvider);
 
   final position = posAsync.asData?.value;
   final projects = projectsAsync.asData?.value ?? const [];
@@ -30,7 +30,7 @@ final nearestProjectProvider = Provider<Map<String, dynamic>?>((ref) {
 final activeGeofenceMismatchProvider =
     Provider.family<Map<String, dynamic>?, String>((ref, activeProjectId) {
   final posAsync = ref.watch(userLocationProvider);
-  final projectsAsync = ref.watch(projectsProvider);
+  final projectsAsync = ref.watch(activeProjectsProvider);
 
   final position = posAsync.asData?.value;
   final projects = projectsAsync.asData?.value ?? const [];

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:excel/excel.dart' as xls;
@@ -239,13 +240,21 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
                           errorText = null;
                         });
                         try {
-                          await apiClient.post(
+                          final res = await apiClient.post(
                             '/contractors',
                             data: {'name': name},
                           );
+                          if (res.data is Map && mounted) {
+                            setState(() {
+                              _contractors = [
+                                ..._contractors,
+                                Map<String, dynamic>.from(res.data as Map),
+                              ];
+                            });
+                          }
                           if (ctx.mounted) Navigator.pop(ctx);
                           _expandedContractors.add(name);
-                          await _loadInitial();
+                          unawaited(_loadInitial());
                         } catch (e) {
                           setDialogState(() {
                             submitting = false;
@@ -289,13 +298,21 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
     );
     if (confirmed != true) return;
 
+    final prevContractors = List<Map<String, dynamic>>.from(_contractors);
+    setState(() {
+      _contractors = _contractors
+          .where((item) => (item['id'] ?? item['_id'] ?? '').toString() != id)
+          .toList();
+    });
+
     try {
       await apiClient.delete('/contractors/$id');
       _drafts.remove(name);
       await _persistDrafts();
-      await _loadInitial();
+      unawaited(_loadInitial());
     } catch (e) {
       if (mounted) {
+        setState(() => _contractors = prevContractors);
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));

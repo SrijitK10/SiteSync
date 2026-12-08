@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +7,7 @@ import '../l10n/app_localizations.dart';
 import '../services/api_client.dart';
 import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
+import '../state/projects_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/audio_read_aloud_button.dart';
 import '../widgets/task_attachments_widget.dart';
@@ -57,16 +59,21 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
     super.dispose();
   }
 
-  Future<void> _loadTasks() async {
-    setState(() {
-      _isLoading = _allTasks.isEmpty;
-      _loadError = null;
-    });
+  Future<void> _loadTasks({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _isLoading = _allTasks.isEmpty;
+        _loadError = null;
+      });
+    }
     try {
       final tasksRes = await apiClient.get('/tasks/my-assigned');
       dynamic rawProjectsData;
       try {
-        final projectsRes = await apiClient.get('/projects');
+        final projectsRes = await apiClient.get(
+          '/projects',
+          queryParameters: {'status': 'all'},
+        );
         rawProjectsData = projectsRes.data;
       } catch (_) {}
 
@@ -132,14 +139,24 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
     final taskId = (task['id'] ?? task['_id'] ?? '').toString();
     if (taskId.isEmpty) return;
 
+    final prevTasks = List<Map<String, dynamic>>.from(_allTasks);
+    setState(() {
+      _allTasks = _allTasks.map((t) {
+        final tid = (t['id'] ?? t['_id'] ?? '').toString();
+        if (tid == taskId) return {...t, 'status': newStatus};
+        return t;
+      }).toList();
+    });
+
     try {
       await apiClient.patch('/tasks/$taskId', data: {'status': newStatus});
       if (newStatus == 'completed' && !kIsWeb) {
         await TaskAttachmentsWidget.deleteLocalFiles(taskId);
       }
-      await _loadTasks();
+      unawaited(_loadTasks(silent: true));
     } catch (e) {
       if (mounted) {
+        setState(() => _allTasks = prevTasks);
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
@@ -151,20 +168,31 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
     return (task['project']?['id'] ?? task['project_id'] ?? '').toString();
   }
 
+  Map<String, dynamic>? _projectFor(String pid) {
+    final fromMap = _projectsById[pid];
+    if (fromMap != null) return fromMap;
+    final cached = ref.read(projectsProvider).asData?.value ?? const [];
+    for (final p in cached) {
+      if ((p['id'] ?? p['_id'] ?? '').toString() == pid) return p;
+    }
+    return null;
+  }
+
   String _projectNameFor(Map<String, dynamic> task) {
     final embedded = task['project']?['name']?.toString().trim();
     if (embedded != null && embedded.isNotEmpty) return embedded;
     final pid = _projectIdFor(task);
-    return _projectsById[pid]?['name']?.toString() ?? 'SiteSync';
+    return _projectFor(pid)?['name']?.toString() ?? 'SiteSync';
   }
 
   Color _projectColorFor(Map<String, dynamic> task, Color fallback) {
     final pid = _projectIdFor(task);
+    final proj = _projectFor(pid);
     final raw =
         task['project']?['accent_color'] ??
         task['project']?['color_hex'] ??
-        _projectsById[pid]?['accent_color'] ??
-        _projectsById[pid]?['color_hex'];
+        proj?['accent_color'] ??
+        proj?['color_hex'];
     if (raw == null || raw.toString().trim().isEmpty) return fallback;
     return AppTheme.colorFromHex(raw);
   }
@@ -185,6 +213,13 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
     final l = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
     final canEdit = ref.watch(authProvider).currentUser?.role.canEdit ?? false;
+    final liveProjects = ref.watch(projectsProvider).asData?.value;
+    if (liveProjects != null) {
+      for (final p in liveProjects) {
+        final pid = (p['id'] ?? p['_id'] ?? '').toString();
+        if (pid.isNotEmpty) _projectsById[pid] = p;
+      }
+    }
 
     final openTasks = _allTasks
         .where((t) => t['status'] != 'completed')

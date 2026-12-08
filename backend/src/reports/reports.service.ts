@@ -79,15 +79,20 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
    */
   async runSundayNightWeeklyReport(): Promise<Buffer> {
     this.logger.log('Executing automated Sunday Night Weekly Company Report generation...');
-    const buffer = await this.generateWeeklyCompanyExcel();
+    const now = new Date();
+    const weekStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const fmt = (d: Date) =>
+      d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+    const buffer = await this.generateWeeklyCompanyExcel(weekStart, now);
 
     // Alert Admins & Super Admins that report is archived and ready
     await this.notificationsService.sendDailyDigestAlert({
-      title: '📊 Weekly Company Portfolio Report Ready',
-      body: 'Your weekly multi-site Excel executive audit has been compiled. Tap to download from Control Tower.',
+      title: `📊 Weekly Portfolio Report Ready (${fmt(weekStart)} – ${fmt(now)})`,
+      body: `Multi-site attendance and task summary workbook (${fmt(weekStart)} – ${fmt(now)}) is ready. Open Overview -> Weekly Report to download.`,
       data: {
         type: 'weekly_report_ready',
-        timestamp: new Date().toISOString(),
+        route: '/dashboard',
+        timestamp: now.toISOString(),
       },
     });
 

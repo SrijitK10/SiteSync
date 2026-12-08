@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import '../services/api_client.dart';
 import '../services/file_export.dart';
 import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
+import '../state/projects_provider.dart';
 import '../state/users_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_text_field.dart';
@@ -76,11 +78,13 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
     super.dispose();
   }
 
-  Future<void> _fetchAll() async {
-    setState(() {
-      _isLoading = _users.isEmpty && _catalogSkus.isEmpty;
-      _loadError = null;
-    });
+  Future<void> _fetchAll({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _isLoading = _users.isEmpty && _catalogSkus.isEmpty;
+        _loadError = null;
+      });
+    }
 
     List<Map<String, dynamic>> toList(dynamic raw) {
       if (raw is! List) return [];
@@ -242,7 +246,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
                           errorText = null;
                         });
                         try {
-                          await apiClient.post(
+                          final res = await apiClient.post(
                             '/users',
                             data: {
                               'name': name,
@@ -252,8 +256,16 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
                             },
                           );
                           ref.invalidate(usersProvider);
+                          if (res.data is Map && mounted) {
+                            setState(() {
+                              _users = [
+                                Map<String, dynamic>.from(res.data as Map),
+                                ..._users,
+                              ];
+                            });
+                          }
                           if (ctx.mounted) Navigator.pop(ctx);
-                          await _fetchAll();
+                          unawaited(_fetchAll(silent: true));
                         } catch (e) {
                           setDialogState(() {
                             isSaving = false;
@@ -312,8 +324,19 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
                           data: {'role': selectedRole},
                         );
                         ref.invalidate(usersProvider);
+                        if (mounted) {
+                          setState(() {
+                            _users = _users.map((u) {
+                              final uid = (u['id'] ?? u['_id'] ?? '').toString();
+                              if (uid == userId) {
+                                return {...u, 'role': selectedRole};
+                              }
+                              return u;
+                            }).toList();
+                          });
+                        }
                         if (ctx.mounted) Navigator.pop(ctx);
-                        await _fetchAll();
+                        unawaited(_fetchAll(silent: true));
                       } catch (e) {
                         setDialogState(() => isSaving = false);
                         if (mounted) {
@@ -366,12 +389,19 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
       ),
     );
     if (confirmed != true) return;
+    final prevUsers = List<Map<String, dynamic>>.from(_users);
+    setState(() {
+      _users = _users
+          .where((u) => (u['id'] ?? u['_id'] ?? '').toString() != id)
+          .toList();
+    });
     try {
       await apiClient.delete('/users/$id');
       ref.invalidate(usersProvider);
-      await _fetchAll();
+      unawaited(_fetchAll(silent: true));
     } catch (e) {
       if (mounted) {
+        setState(() => _users = prevUsers);
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
@@ -533,19 +563,40 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
                             if (sku != null) 'is_active': isActive,
                           };
                           if (sku != null) {
-                            final id = sku['id'] ?? sku['_id'];
-                            await apiClient.patch(
+                            final id = (sku['id'] ?? sku['_id']).toString();
+                            final res = await apiClient.patch(
                               '/materials/catalog/$id',
                               data: payload,
                             );
+                            final updatedSku = res.data is Map
+                                ? Map<String, dynamic>.from(res.data as Map)
+                                : {...sku, ...payload};
+                            if (mounted) {
+                              setState(() {
+                                _catalogSkus = _catalogSkus.map((s) {
+                                  if ((s['id'] ?? s['_id']).toString() == id) {
+                                    return updatedSku;
+                                  }
+                                  return s;
+                                }).toList();
+                              });
+                            }
                           } else {
-                            await apiClient.post(
+                            final res = await apiClient.post(
                               '/materials/catalog',
                               data: payload,
                             );
+                            if (res.data is Map && mounted) {
+                              setState(() {
+                                _catalogSkus = [
+                                  Map<String, dynamic>.from(res.data as Map),
+                                  ..._catalogSkus,
+                                ];
+                              });
+                            }
                           }
                           if (ctx.mounted) Navigator.pop(ctx);
-                          await _fetchAll();
+                          unawaited(_fetchAll(silent: true));
                         } catch (e) {
                           setDialogState(() {
                             isSaving = false;
@@ -586,11 +637,18 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
       ),
     );
     if (confirmed != true) return;
+    final prevSkus = List<Map<String, dynamic>>.from(_catalogSkus);
+    setState(() {
+      _catalogSkus = _catalogSkus
+          .where((s) => (s['id'] ?? s['_id']).toString() != id)
+          .toList();
+    });
     try {
       await apiClient.delete('/materials/catalog/$id');
-      await _fetchAll();
+      unawaited(_fetchAll(silent: true));
     } catch (e) {
       if (mounted) {
+        setState(() => _catalogSkus = prevSkus);
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
@@ -754,19 +812,40 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
                               'notes': notesController.text.trim(),
                           };
                           if (vendor != null) {
-                            final id = vendor['id'] ?? vendor['_id'];
-                            await apiClient.patch(
+                            final id = (vendor['id'] ?? vendor['_id']).toString();
+                            final res = await apiClient.patch(
                               '/materials/vendors/$id',
                               data: payload,
                             );
+                            final updatedVendor = res.data is Map
+                                ? Map<String, dynamic>.from(res.data as Map)
+                                : {...vendor, ...payload};
+                            if (mounted) {
+                              setState(() {
+                                _vendors = _vendors.map((v) {
+                                  if ((v['id'] ?? v['_id']).toString() == id) {
+                                    return updatedVendor;
+                                  }
+                                  return v;
+                                }).toList();
+                              });
+                            }
                           } else {
-                            await apiClient.post(
+                            final res = await apiClient.post(
                               '/materials/vendors',
                               data: payload,
                             );
+                            if (res.data is Map && mounted) {
+                              setState(() {
+                                _vendors = [
+                                  Map<String, dynamic>.from(res.data as Map),
+                                  ..._vendors,
+                                ];
+                              });
+                            }
                           }
                           if (ctx.mounted) Navigator.pop(ctx);
-                          await _fetchAll();
+                          unawaited(_fetchAll(silent: true));
                         } catch (e) {
                           setDialogState(() {
                             isSaving = false;
@@ -807,11 +886,18 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
       ),
     );
     if (confirmed != true) return;
+    final prevVendors = List<Map<String, dynamic>>.from(_vendors);
+    setState(() {
+      _vendors = _vendors
+          .where((v) => (v['id'] ?? v['_id']).toString() != id)
+          .toList();
+    });
     try {
       await apiClient.delete('/materials/vendors/$id');
-      await _fetchAll();
+      unawaited(_fetchAll(silent: true));
     } catch (e) {
       if (mounted) {
+        setState(() => _vendors = prevVendors);
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
@@ -825,14 +911,24 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
   ) async {
     if (isOrderStatusLocked(order)) return;
     final orderId = (order['id'] ?? order['_id']).toString();
+    final prevOrders = List<Map<String, dynamic>>.from(_orders);
+    setState(() {
+      _orders = _orders.map((o) {
+        if ((o['id'] ?? o['_id']).toString() == orderId) {
+          return {...o, 'status': status};
+        }
+        return o;
+      }).toList();
+    });
     try {
       await apiClient.patch(
         '/materials/requests/$orderId/status',
         data: {'status': status},
       );
-      await _fetchAll();
+      unawaited(_fetchAll(silent: true));
     } catch (e) {
       if (mounted) {
+        setState(() => _orders = prevOrders);
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
@@ -1540,17 +1636,18 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
   }
 }
 
-class _ProjectAccessSheet extends StatefulWidget {
+class _ProjectAccessSheet extends ConsumerStatefulWidget {
   final String userId;
   final String userName;
 
   const _ProjectAccessSheet({required this.userId, required this.userName});
 
   @override
-  State<_ProjectAccessSheet> createState() => _ProjectAccessSheetState();
+  ConsumerState<_ProjectAccessSheet> createState() =>
+      _ProjectAccessSheetState();
 }
 
-class _ProjectAccessSheetState extends State<_ProjectAccessSheet> {
+class _ProjectAccessSheetState extends ConsumerState<_ProjectAccessSheet> {
   bool _isLoading = true;
   bool _isSaving = false;
   String? _errorText;
@@ -1560,11 +1657,29 @@ class _ProjectAccessSheetState extends State<_ProjectAccessSheet> {
   @override
   void initState() {
     super.initState();
+    final cachedActive = ref.read(activeProjectsProvider).asData?.value;
+    if (cachedActive != null) {
+      _allProjects = List<Map<String, dynamic>>.from(cachedActive);
+    }
     _load();
   }
 
   Future<void> _load() async {
     try {
+      if (_allProjects.isNotEmpty) {
+        final res = await apiClient.get(
+          '/projects/user/${widget.userId}/assignments',
+        );
+        if (!mounted) return;
+        setState(() {
+          _assignedIds = (res.data as List? ?? [])
+              .map((e) => e.toString())
+              .toSet();
+          _isLoading = false;
+        });
+        return;
+      }
+
       final results = await Future.wait([
         apiClient.get('/projects'),
         apiClient.get('/projects/user/${widget.userId}/assignments'),

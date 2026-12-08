@@ -259,7 +259,57 @@ class _NotificationsInboxSheetState
       iconData = Icons.warning_amber_rounded;
       badgeColor = AppTheme.statusDanger(context);
       badgeLabel = l.notifTypeBlocker;
+    } else if (type == 'task_completed') {
+      iconData = Icons.check_circle_outline;
+      badgeColor = AppTheme.success;
+      badgeLabel = l.notifTypeCompleted;
+    } else if (type == 'task_created') {
+      iconData = Icons.add_task_outlined;
+      badgeColor = theme.colorScheme.primary;
+      badgeLabel = l.notifTypeNewTask;
+    } else if (type == 'material_request') {
+      iconData = Icons.inventory_2_outlined;
+      badgeColor = AppTheme.statusWarning(context);
+      badgeLabel = l.notifTypeMaterial;
+    } else if (type == 'material_approved' ||
+        type == 'material_ordered' ||
+        type == 'material_delivered' ||
+        type == 'material_rejected' ||
+        type == 'material_update') {
+      iconData = type == 'material_rejected'
+          ? Icons.cancel_outlined
+          : Icons.local_shipping_outlined;
+      badgeColor = type == 'material_rejected'
+          ? AppTheme.statusDanger(context)
+          : type == 'material_delivered' || type == 'material_approved'
+              ? AppTheme.success
+              : theme.colorScheme.primary;
+      badgeLabel = l.notifTypeMaterial;
+    } else if (type == 'project_created') {
+      iconData = Icons.apartment_outlined;
+      badgeColor = theme.colorScheme.primary;
+      badgeLabel = l.notifTypeProject;
+    } else if (type == 'progress_image') {
+      iconData = Icons.photo_camera_outlined;
+      badgeColor = theme.colorScheme.secondary;
+      badgeLabel = l.notifTypePhoto;
+    } else if (type == 'daily_digest' || type == 'weekly_report_ready') {
+      iconData = Icons.summarize_outlined;
+      badgeColor = theme.colorScheme.primary;
+      badgeLabel = l.notifTypeReport;
     }
+
+    final contextChips = <String>[
+      if ((metadata['project_name'] ?? metadata['projectName'] ?? '')
+          .toString()
+          .trim()
+          .isNotEmpty)
+        (metadata['project_name'] ?? metadata['projectName']).toString().trim(),
+      if ((metadata['flat_number'] ?? '').toString().trim().isNotEmpty)
+        (metadata['flat_number']).toString().trim(),
+      if ((metadata['po_number'] ?? '').toString().trim().isNotEmpty)
+        'PO: ${(metadata['po_number']).toString().trim()}',
+    ];
 
     return AppCard(
       color: isRead
@@ -326,6 +376,31 @@ class _NotificationsInboxSheetState
           if (body.isNotEmpty) ...[
             const SizedBox(height: 4),
             Text(body, style: theme.textTheme.bodyMedium),
+          ],
+          if (embeddedTasks.isEmpty && contextChips.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: contextChips
+                  .map(
+                    (chip) => Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.secondarySurfaceColor(context),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        chip,
+                        style: theme.textTheme.labelMedium,
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
           ],
           if (embeddedTasks.isNotEmpty) ...[
             const SizedBox(height: 10),

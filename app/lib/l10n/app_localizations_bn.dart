@@ -736,7 +736,8 @@ class AppLocalizationsBn extends AppLocalizations {
   String get noNotificationsTitle => 'কোনো নোটিফিকেশন নেই';
 
   @override
-  String get noNotificationsSubtitle => 'কাজ ও রিমাইন্ডার এখানে দেখাবে।';
+  String get noNotificationsSubtitle =>
+      'নতুন কাজ, রিমাইন্ডার, সমস্যা ও সাইট আপডেট এখানে দেখা যাবে।';
 
   @override
   String get notifTypeUpdate => 'আপডেট';
@@ -749,6 +750,24 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get notifTypeBlocker => 'সমস্যা';
+
+  @override
+  String get notifTypeCompleted => 'সম্পন্ন';
+
+  @override
+  String get notifTypeNewTask => 'নতুন কাজ';
+
+  @override
+  String get notifTypeMaterial => 'সামগ্রী';
+
+  @override
+  String get notifTypeProject => 'প্রকল্প';
+
+  @override
+  String get notifTypePhoto => 'সাইটের ছবি';
+
+  @override
+  String get notifTypeReport => 'রিপোর্ট';
 
   @override
   String fromSender(String name) {
@@ -1955,4 +1974,14 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get taskTitleLabel => 'কাজ';
+
+  @override
+  String reminderSentSummary(int users, int tasks) {
+    return '$users জনকে $tasksটি কাজের রিমাইন্ডার পাঠানো হয়েছে।';
+  }
+
+  @override
+  String reminderInboxOnlyNote(int count) {
+    return '$count জনের পুশ ডিভাইস নেই — ইন-অ্যাপ ইনবক্সে সেভ করা হয়েছে।';
+  }
 }

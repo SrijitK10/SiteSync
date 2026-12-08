@@ -1447,7 +1447,7 @@ abstract class AppLocalizations {
   /// No description provided for @noNotificationsSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Task assignments and reminders will appear here.'**
+  /// **'Task assignments, reminders, blockers, and site updates will appear here.'**
   String get noNotificationsSubtitle;
 
   /// No description provided for @notifTypeUpdate.
@@ -1473,6 +1473,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Blocked'**
   String get notifTypeBlocker;
+
+  /// No description provided for @notifTypeCompleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Completed'**
+  String get notifTypeCompleted;
+
+  /// No description provided for @notifTypeNewTask.
+  ///
+  /// In en, this message translates to:
+  /// **'New Task'**
+  String get notifTypeNewTask;
+
+  /// No description provided for @notifTypeMaterial.
+  ///
+  /// In en, this message translates to:
+  /// **'Materials'**
+  String get notifTypeMaterial;
+
+  /// No description provided for @notifTypeProject.
+  ///
+  /// In en, this message translates to:
+  /// **'Project'**
+  String get notifTypeProject;
+
+  /// No description provided for @notifTypePhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Site Photo'**
+  String get notifTypePhoto;
+
+  /// No description provided for @notifTypeReport.
+  ///
+  /// In en, this message translates to:
+  /// **'Report'**
+  String get notifTypeReport;
 
   /// No description provided for @fromSender.
   ///
@@ -3657,6 +3693,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Task'**
   String get taskTitleLabel;
+
+  /// No description provided for @reminderSentSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent reminder to {users} {users, plural, =1{person} other{people}} covering {tasks} {tasks, plural, =1{task} other{tasks}}.'**
+  String reminderSentSummary(int users, int tasks);
+
+  /// No description provided for @reminderInboxOnlyNote.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} without push device — saved to their in-app inbox.'**
+  String reminderInboxOnlyNote(int count);
 }
 
 class _AppLocalizationsDelegate

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../l10n/app_localizations.dart';
 import '../services/api_client.dart';
 import '../services/platform_utils.dart';
+import '../state/projects_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/photo_upload_sheet.dart'
     show cloudinaryCloudName, cloudinaryUploadPreset;
@@ -43,6 +44,19 @@ class _ShareToTaskScreenState extends ConsumerState<ShareToTaskScreen> {
   }
 
   Future<void> _loadProjects() async {
+    final cachedActive = ref.read(activeProjectsProvider).asData?.value;
+    if (cachedActive != null && cachedActive.isNotEmpty) {
+      setState(() {
+        _projects = List<dynamic>.from(cachedActive);
+        _isLoadingProjects = false;
+        _selectedProjectId = _projects[0]['id']?.toString();
+      });
+      if (_selectedProjectId != null) {
+        _loadFlats(_selectedProjectId!);
+      }
+      return;
+    }
+
     try {
       final res = await apiClient.get('/projects');
       if (mounted) {

@@ -223,6 +223,58 @@ export class TasksService {
     }
   }
 
+  private formatLocationLabel(rawLabel?: string | null, areaType?: string | null): string {
+    const clean = String(rawLabel || '').trim();
+    if (!clean) return '';
+    if (areaType === 'common_area') return clean;
+    if (/^(flat|unit|shop|floor|block|room|lobby|terrace|roof|garage|parking|common)/i.test(clean)) {
+      return clean;
+    }
+    return `Flat ${clean}`;
+  }
+
+  private formatShortDate(rawDate: any): string | null {
+    if (!rawDate) return null;
+    const d = new Date(rawDate);
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  }
+
+  private formatPriorityLabel(priority?: string | null): string {
+    switch (String(priority || 'medium').toLowerCase()) {
+      case 'high':
+        return 'High';
+      case 'low':
+        return 'Low';
+      default:
+        return 'Normal';
+    }
+  }
+
+  private buildTaskLocationPhrase(populated: any): {
+    projectName: string;
+    flatLabel: string;
+    phrase: string;
+  } {
+    const projectName = String(populated?.project?.name || '').trim();
+    const rawFlat = String(populated?.flat?.flat_number || populated?.area_name || '').trim();
+    const flatLabel = this.formatLocationLabel(
+      rawFlat,
+      populated?.flat?.area_type || populated?.area_type,
+    );
+
+    let phrase = '';
+    if (flatLabel && projectName) {
+      phrase = ` for ${flatLabel} in ${projectName}`;
+    } else if (projectName) {
+      phrase = ` in ${projectName}`;
+    } else if (flatLabel) {
+      phrase = ` for ${flatLabel}`;
+    }
+
+    return { projectName, flatLabel, phrase };
+  }
+
   private async notifyAssignedUsers(
     populatedTask: any,
     recipientUserIds: string[],
@@ -364,12 +416,37 @@ export class TasksService {
 
     // Fire and forget general creation notification to non-assignee stakeholders
     if (userId) {
+      const taskTitle = populated.title || 'Untitled Task';
+      const creatorName =
+        populated?.createdBy?.name || (await this.resolveActorName(userId)) || 'A team member';
+      const { projectName, phrase } = this.buildTaskLocationPhrase(populated);
+      const priorityLabel = this.formatPriorityLabel(populated.priority);
+      const dueStr = this.formatShortDate(populated.due_date);
+      const assigneeNames = Array.isArray(populated?.assignees)
+        ? populated.assignees.map((a: any) => a?.name).filter(Boolean)
+        : [];
+
+      const metaParts = [`Priority: ${priorityLabel}`];
+      if (dueStr) metaParts.push(`Due ${dueStr}`);
+      metaParts.push(
+        assigneeNames.length > 0
+          ? `Assigned to ${assigneeNames.join(', ')}`
+          : 'Unassigned',
+      );
+
       this.notificationsService.sendNotification(
         'New Task Created',
-        `${populated.title || 'A new task'} has been created.`,
+        `"${taskTitle}" created by ${creatorName}${phrase} (${metaParts.join(' • ')}).`,
         ['super_admin', 'admin', 'site_manager', 'viewer'],
         userId,
-        { route: `/projects/${projectId || ''}`, taskId: populated.id },
+        {
+          route: `/projects/${projectId || ''}`,
+          taskId: populated.id,
+          projectId: projectId || '',
+          projectName,
+          type: 'task_created',
+          actorName: creatorName,
+        },
         projectId,
         notifiedAssigneeIds,
       );
@@ -620,21 +697,25 @@ export class TasksService {
     }
 
     if (safeDto.status === 'completed' && userId) {
-      const taskTitle = populated.title || 'A task';
-      let message = `${taskTitle} has been marked as completed.`;
-
-      if (populated.project && populated.flat) {
-        message = `${taskTitle} has been completed for flat ${populated.flat.flat_number} in project ${populated.project.name}.`;
-      } else if (populated.project) {
-        message = `${taskTitle} has been completed in project ${populated.project.name}.`;
-      }
+      const taskTitle = populated.title || 'Untitled Task';
+      const actorName =
+        populated?.completedBy?.name || (await this.resolveActorName(userId)) || 'A team member';
+      const { projectName, phrase } = this.buildTaskLocationPhrase(populated);
+      const milestonePart = populated.milestone_name ? ` (${populated.milestone_name})` : '';
 
       this.notificationsService.sendNotification(
-        'Task Completed',
-        message,
+        `Task Completed: ${taskTitle}`,
+        `"${taskTitle}" was marked completed by ${actorName}${phrase}${milestonePart}.`,
         ['super_admin', 'admin', 'site_manager', 'viewer'],
         userId,
-        { route: `/projects/${populated.project_id || ''}` },
+        {
+          route: `/projects/${populated.project_id || ''}`,
+          taskId: populated.id,
+          projectId: populated.project_id || '',
+          projectName,
+          type: 'task_completed',
+          actorName,
+        },
         populated.project_id,
       );
     }
@@ -644,13 +725,34 @@ export class TasksService {
       (updateTaskDto.blocker_category || existing.blocker_category) &&
       (updateTaskDto.needs_follow_up === true || (existing.needs_follow_up && updateTaskDto.blocker_category));
     if (hasBlocker && userId) {
+      const taskTitle = populated.title || existing.title || 'Untitled Task';
       const cat = (updateTaskDto.blocker_category || existing.blocker_category || 'blocker').toUpperCase();
+      const actorName = (await this.resolveActorName(userId)) || 'Site staff';
+      const { projectName, phrase } = this.buildTaskLocationPhrase(populated);
+      const latestPendingNote = Array.isArray(populated.notes)
+        ? populated.notes.find((n: any) => n?.follow_up_status === 'pending' && n?.content)
+        : null;
+      const blockerDetail = String(
+        updateTaskDto.blocker_note ||
+          updateTaskDto.follow_up_note ||
+          latestPendingNote?.content ||
+          '',
+      ).trim();
+
       this.notificationsService.sendNotification(
-        `🚨 Site Blocker Alert: ${populated.title || existing.title}`,
-        `[${cat}] A blocker was reported on site for task "${populated.title || existing.title}".`,
+        `🚨 Site Blocker Alert: ${taskTitle}${projectName ? ` (${projectName})` : ''}`,
+        `[${cat}] ${actorName} reported a blocker on "${taskTitle}"${phrase}${blockerDetail ? `: "${blockerDetail}"` : '. Immediate review needed.'}`,
         ['super_admin', 'admin'],
         userId,
-        { route: `/projects/${populated.project_id || existing.project_id}`, taskId: id },
+        {
+          route: `/projects/${populated.project_id || existing.project_id}`,
+          taskId: id,
+          projectId: populated.project_id || existing.project_id || '',
+          projectName,
+          type: 'task_blocker',
+          priority: 'critical',
+          actorName,
+        },
         populated.project_id || existing.project_id,
       );
     }
@@ -801,12 +903,24 @@ export class TasksService {
 
     if (needsFollowUp && (data.blocker_category || task.blocker_category)) {
       const cat = (data.blocker_category || task.blocker_category || 'blocker').toUpperCase();
+      const actorName = user.name?.trim() || 'Site staff';
+      const { projectName, phrase } = this.buildTaskLocationPhrase(populated);
+      const noteText = (data.content || '').trim();
+
       this.notificationsService.sendNotification(
-        `🚨 Site Blocker Alert: ${task.title}`,
-        `[${cat}] ${(data.content || '').trim() || 'Immediate blocker reported on site.'}`,
+        `🚨 Site Blocker Alert: ${task.title}${projectName ? ` (${projectName})` : ''}`,
+        `[${cat}] ${actorName} reported a blocker on "${task.title}"${phrase}: "${noteText || 'Immediate blocker reported on site.'}"`,
         ['super_admin', 'admin'],
         user.id,
-        { route: `/projects/${task.project_id}`, taskId: task.id },
+        {
+          route: `/projects/${task.project_id}`,
+          taskId: task.id,
+          projectId: task.project_id || '',
+          projectName,
+          type: 'task_blocker',
+          priority: 'critical',
+          actorName,
+        },
         task.project_id,
       );
     }

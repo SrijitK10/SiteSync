@@ -105,6 +105,9 @@ class _ProjectDashboardScreenState
     final projects =
         ref.watch(projectsProvider).asData?.value ??
         const <Map<String, dynamic>>[];
+    final activeProjects =
+        ref.watch(activeProjectsProvider).asData?.value ??
+        const <Map<String, dynamic>>[];
     final currentProject = projects.firstWhere(
       (p) => p['id'] == widget.projectId,
       orElse: () => <String, dynamic>{},
@@ -116,7 +119,7 @@ class _ProjectDashboardScreenState
     final isWide = MediaQuery.of(context).size.width >= 640;
     final hideBackOnMobile =
         !isWide &&
-        projects.length <= 1 &&
+        activeProjects.length <= 1 &&
         (currentUser?.role.value == 'site_manager' || isViewer);
 
     final resolvedProjectName =

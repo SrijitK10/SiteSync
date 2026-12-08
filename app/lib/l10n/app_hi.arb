@@ -239,11 +239,17 @@
   "unreadCountPill": "{count} अपठित",
   "markAllRead": "सभी पठित करें",
   "noNotificationsTitle": "कोई सूचना नहीं",
-  "noNotificationsSubtitle": "कार्य और रिमाइंडर यहाँ दिखेंगे।",
+  "noNotificationsSubtitle": "नए कार्य, रिमाइंडर, रुकावटें और साइट अपडेट यहाँ दिखेंगे।",
   "notifTypeUpdate": "अपडेट",
   "notifTypeAssigned": "नया कार्य",
   "notifTypeReminder": "रिमाइंडर",
   "notifTypeBlocker": "रुकावट",
+  "notifTypeCompleted": "पूर्ण",
+  "notifTypeNewTask": "नया कार्य",
+  "notifTypeMaterial": "सामग्री",
+  "notifTypeProject": "प्रोजेक्ट",
+  "notifTypePhoto": "साइट फ़ोटो",
+  "notifTypeReport": "रिपोर्ट",
   "fromSender": "{name} की ओर से",
   "justNow": "अभी",
   "minutesAgo": "{minutes} मि पहले",
@@ -628,5 +634,7 @@
   "allAssigneesOption": "सभी सदस्य",
   "noPhoneSavedMsg": "इस व्यक्ति का फ़ोन नंबर सेव नहीं है।",
   "notifyAndMessageTitle": "सदस्य को सूचना या संदेश भेजें",
-  "taskTitleLabel": "कार्य"
+  "taskTitleLabel": "कार्य",
+  "reminderSentSummary": "{users} {users, plural, =1{व्यक्ति} other{लोगों}} को {tasks} {tasks, plural, =1{कार्य} other{कार्यों}} का रिमाइंडर भेजा गया।",
+  "reminderInboxOnlyNote": "{count} के पास पुश डिवाइस नहीं है — इन-ऐप इनबॉक्स में सहेजा गया।"
 }

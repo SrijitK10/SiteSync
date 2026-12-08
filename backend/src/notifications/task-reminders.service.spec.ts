@@ -153,6 +153,12 @@ describe('TaskRemindersService', () => {
         userIds: ['u-1'],
         type: 'task_reminder',
         taskIds: ['t-1', 't-2'],
+        body: expect.stringContaining('Flat 101 • Aster Greens'),
+      }),
+    );
+    expect(mockNotificationsService.sendToUsers).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userIds: ['u-1'],
         body: expect.stringContaining('Please update before 6 PM'),
       }),
     );
@@ -161,7 +167,7 @@ describe('TaskRemindersService', () => {
         userIds: ['u-2'],
         type: 'task_reminder',
         taskIds: ['t-2'],
-        body: expect.stringContaining('Electrical Conduits'),
+        body: expect.stringContaining('Flat 102 • Aster Greens'),
       }),
     );
   });

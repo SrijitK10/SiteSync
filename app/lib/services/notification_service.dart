@@ -148,17 +148,32 @@ class NotificationService {
           final type = message.data['type']?.toString() ?? '';
           final priority = message.data['priority']?.toString() ?? '';
           final channelId =
-              (type == 'task_assigned' || type == 'task_reminder')
+              (type == 'task_assigned' ||
+                      type == 'task_reminder' ||
+                      type == 'task_created' ||
+                      type == 'task_completed')
                   ? 'task_notifications'
-                  : (priority == 'critical'
+                  : (priority == 'critical' ||
+                          type == 'task_blocker' ||
+                          type == 'material_request')
                       ? 'critical_alerts'
-                      : 'high_importance_channel');
-          final channelName =
-              channelId == 'task_notifications'
-                  ? 'Task Assignments & Reminders'
-                  : (channelId == 'critical_alerts'
-                      ? 'Critical Site Alerts'
-                      : 'High Importance Notifications');
+                      : (type == 'daily_digest' || type == 'weekly_report_ready')
+                          ? 'daily_digest'
+                          : 'high_importance_channel';
+          final channelName = switch (channelId) {
+            'task_notifications' => 'Task Assignments & Reminders',
+            'critical_alerts' => 'Critical Site Alerts',
+            'daily_digest' => 'Daily AI Briefing',
+            _ => 'High Importance Notifications',
+          };
+
+          final bodyText = notification.body ?? '';
+          final styleInfo = bodyText.isNotEmpty
+              ? BigTextStyleInformation(
+                  bodyText,
+                  contentTitle: notification.title,
+                )
+              : null;
 
           _localNotifications.show(
             notification.hashCode,
@@ -169,8 +184,13 @@ class NotificationService {
                 channelId,
                 channelName,
                 icon: '@mipmap/ic_launcher',
-                importance: Importance.max,
-                priority: Priority.high,
+                importance: channelId == 'daily_digest'
+                    ? Importance.defaultImportance
+                    : Importance.max,
+                priority: channelId == 'daily_digest'
+                    ? Priority.defaultPriority
+                    : Priority.high,
+                styleInformation: styleInfo,
               ),
               iOS: const DarwinNotificationDetails(),
             ),

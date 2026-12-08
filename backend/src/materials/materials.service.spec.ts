@@ -234,6 +234,14 @@ describe('MaterialsService', () => {
 
       expect(delivered.status).toBe(MaterialRequestStatus.DELIVERED);
       expect(delivered.receipt_note).toBe('Received 12 door frames');
+      expect(mockNotificationsService.sendNotification).toHaveBeenCalledWith(
+        expect.stringContaining('Tower A'),
+        expect.stringContaining('Tower A'),
+        ['admin', 'super_admin', 'site_manager'],
+        'user-1',
+        expect.objectContaining({ type: 'material_delivered' }),
+        'proj-1',
+      );
     });
 
     it('locks order status once delivered and invoice is uploaded', async () => {

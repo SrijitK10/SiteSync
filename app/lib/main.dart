@@ -15,6 +15,7 @@ import 'services/keep_alive_service.dart';
 import 'services/notification_service.dart';
 import 'services/platform_utils.dart';
 import 'theme/app_theme.dart';
+import 'models/user_role.dart';
 import 'state/auth_provider.dart';
 import 'state/notifications_provider.dart';
 import 'state/settings_provider.dart';
@@ -36,11 +37,36 @@ import 'screens/my_tasks_screen.dart';
 
 final _shellNavigatorKey = GlobalKey<NavigatorState>();
 
+class _AuthGuard extends ConsumerWidget {
+  final Widget child;
+  final bool Function(User user)? allowRole;
+
+  const _AuthGuard({required this.child, this.allowRole});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final auth = ref.watch(authProvider);
+    if (auth.isLoading) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+    final user = auth.currentUser;
+    if (!auth.isAuthenticated || user == null) {
+      return const SizedBox.shrink();
+    }
+    if (allowRole != null && !allowRole!(user)) {
+      return const SizedBox.shrink();
+    }
+    return child;
+  }
+}
+
 class _RouterRefreshNotifier extends ChangeNotifier {
   _RouterRefreshNotifier(this.ref) {
     ref.listen<AuthState>(authProvider, (previous, next) => notifyListeners());
     ref.listen<AsyncValue<List<Map<String, dynamic>>>>(
-      projectsProvider,
+      activeProjectsProvider,
       (previous, next) => notifyListeners(),
     );
   }
@@ -48,23 +74,41 @@ class _RouterRefreshNotifier extends ChangeNotifier {
   final Ref ref;
   bool _hasCheckedInitialLanding = false;
 
+  static const _publicAuthPaths = {'/login', '/signup', '/forgot-password'};
+
   String? redirect(BuildContext context, GoRouterState state) {
     final authState = ref.read(authProvider);
 
     // While restoring session, don't redirect anywhere.
     if (authState.isLoading) return null;
 
-    final isAuthRoute =
-        state.matchedLocation == '/login' ||
-        state.matchedLocation == '/signup' ||
-        state.matchedLocation == '/forgot-password';
+    final path = state.uri.path;
+    final isAuthRoute = _publicAuthPaths.contains(path) ||
+        _publicAuthPaths.contains(state.matchedLocation);
 
-    if (!authState.isAuthenticated) {
+    final currentUser = authState.currentUser;
+    if (!authState.isAuthenticated || currentUser == null) {
       _hasCheckedInitialLanding = false;
       return isAuthRoute ? null : '/login';
     }
 
+    if (state.error != null) {
+      return '/projects';
+    }
+
     if (isAuthRoute) {
+      return '/projects';
+    }
+
+    if (path == '/users' && !currentUser.role.isAdmin) {
+      return '/projects';
+    }
+    if (path == '/super-admin' &&
+        !currentUser.role.isSuperAdmin &&
+        !currentUser.role.isAdmin) {
+      return '/projects';
+    }
+    if (path == '/dashboard' && !currentUser.role.canEdit) {
       return '/projects';
     }
 
@@ -78,12 +122,11 @@ class _RouterRefreshNotifier extends ChangeNotifier {
     }
 
     // If projects are still loading, wait before evaluating initial landing
-    final projectsAsync = ref.read(projectsProvider);
+    final projectsAsync = ref.read(activeProjectsProvider);
     if (projectsAsync.isLoading) return null;
 
     final projects = projectsAsync.asData?.value ?? [];
-    final currentUser = authState.currentUser;
-    final role = currentUser?.role.value;
+    final role = currentUser.role.value;
 
     if (role == 'site_manager' || role == 'viewer') {
       if (projects.length == 1) {
@@ -122,6 +165,9 @@ final routerProvider = Provider<GoRouter>((ref) {
     initialLocation: '/projects',
     refreshListenable: refreshNotifier,
     redirect: refreshNotifier.redirect,
+    errorBuilder: (context, state) {
+      return const _AuthGuard(child: ProjectsScreen());
+    },
     routes: [
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
       GoRoute(
@@ -135,71 +181,91 @@ final routerProvider = Provider<GoRouter>((ref) {
 
       GoRoute(
         path: '/users',
-        builder: (context, state) => const AdminConsoleScreen(initialTab: 0),
+        builder: (context, state) => _AuthGuard(
+          allowRole: (u) => u.role.isAdmin,
+          child: const AdminConsoleScreen(initialTab: 0),
+        ),
         redirect: (context, state) {
-          final user = ref.read(authProvider).currentUser;
-          if (user == null) return '/login';
+          final auth = ref.read(authProvider);
+          final user = auth.currentUser;
+          if (!auth.isAuthenticated || user == null) return '/login';
           if (!user.role.isAdmin) return '/projects';
           return null;
         },
       ),
       GoRoute(
         path: '/super-admin',
-        builder: (context, state) => AdminConsoleScreen(
-          initialTab:
-              int.tryParse(state.uri.queryParameters['tab'] ?? '') ?? 0,
+        builder: (context, state) => _AuthGuard(
+          allowRole: (u) => u.role.isSuperAdmin || u.role.isAdmin,
+          child: AdminConsoleScreen(
+            initialTab:
+                int.tryParse(state.uri.queryParameters['tab'] ?? '') ?? 0,
+          ),
         ),
         redirect: (context, state) {
-          final user = ref.read(authProvider).currentUser;
-          if (user == null) return '/login';
+          final auth = ref.read(authProvider);
+          final user = auth.currentUser;
+          if (!auth.isAuthenticated || user == null) return '/login';
           if (!user.role.isSuperAdmin && !user.role.isAdmin) return '/projects';
           return null;
         },
       ),
       ShellRoute(
         navigatorKey: _shellNavigatorKey,
-        builder: (context, state, child) => MainShellScreen(child: child),
+        builder: (context, state, child) =>
+            _AuthGuard(child: MainShellScreen(child: child)),
         routes: [
           GoRoute(
             path: '/projects',
-            builder: (context, state) => const ProjectsScreen(),
+            builder: (context, state) =>
+                const _AuthGuard(child: ProjectsScreen()),
           ),
           GoRoute(
             path: '/my-tasks',
-            builder: (context, state) => MyTasksScreen(
-              initialTaskId: state.uri.queryParameters['taskId'],
-              initialProjectId: state.uri.queryParameters['projectId'],
+            builder: (context, state) => _AuthGuard(
+              child: MyTasksScreen(
+                initialTaskId: state.uri.queryParameters['taskId'],
+                initialProjectId: state.uri.queryParameters['projectId'],
+              ),
             ),
           ),
           GoRoute(
             path: '/dashboard',
-            builder: (context, state) => const DashboardScreen(),
+            builder: (context, state) => _AuthGuard(
+              allowRole: (u) => u.role.canEdit,
+              child: const DashboardScreen(),
+            ),
             redirect: (context, state) {
-              final user = ref.read(authProvider).currentUser;
-              if (user == null) return '/login';
+              final auth = ref.read(authProvider);
+              final user = auth.currentUser;
+              if (!auth.isAuthenticated || user == null) return '/login';
               if (!user.role.canEdit) return '/projects';
               return null;
             },
           ),
           GoRoute(
             path: '/assistant',
-            builder: (context, state) => const AssistantScreen(),
+            builder: (context, state) =>
+                const _AuthGuard(child: AssistantScreen()),
           ),
         ],
       ),
       GoRoute(
         path: '/settings',
-        builder: (context, state) => const SettingsScreen(),
+        builder: (context, state) =>
+            const _AuthGuard(child: SettingsScreen()),
       ),
       GoRoute(
         path: '/projects/:id',
         builder: (context, state) {
           final projectId = state.pathParameters['id']!;
           final extra = state.extra as Map<String, dynamic>? ?? {};
-          return ProjectDashboardScreen(
-            projectId: projectId,
-            projectName: extra['name'] as String?,
-            projectLocation: extra['location'] as String?,
+          return _AuthGuard(
+            child: ProjectDashboardScreen(
+              projectId: projectId,
+              projectName: extra['name'] as String?,
+              projectLocation: extra['location'] as String?,
+            ),
           );
         },
       ),
@@ -358,9 +424,17 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
     );
   }
 
+  String? _deferredNotificationRoute;
+
   void _navigateNotificationRoute(String route) {
     final trimmed = route.trim();
     if (trimmed.isEmpty) return;
+    final auth = ref.read(authProvider);
+    if (auth.isLoading) {
+      _deferredNotificationRoute = trimmed;
+      return;
+    }
+    if (!auth.isAuthenticated || auth.currentUser == null) return;
     final router = ref.read(routerProvider);
     final parsed = Uri.tryParse(trimmed);
     final path = parsed?.path ?? trimmed;
@@ -400,7 +474,7 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
               children: [
                 Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
                 if (body != null && body.isNotEmpty)
-                  Text(body, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  Text(body, maxLines: 4, overflow: TextOverflow.ellipsis),
               ],
             ),
             action: route != null && route.isNotEmpty
@@ -490,7 +564,6 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
     final settings = ref.watch(appSettingsProvider);
-    final router = ref.watch(routerProvider);
 
     if (authState.isLoading) {
       return MaterialApp(
@@ -508,6 +581,18 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
         home: const Scaffold(body: Center(child: CircularProgressIndicator())),
       );
     }
+
+    if (_deferredNotificationRoute != null &&
+        authState.isAuthenticated &&
+        authState.currentUser != null) {
+      final routeToOpen = _deferredNotificationRoute!;
+      _deferredNotificationRoute = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _navigateNotificationRoute(routeToOpen);
+      });
+    }
+
+    final router = ref.watch(routerProvider);
 
     return MaterialApp.router(
       key: ValueKey('app-${settings.locale.languageCode}'),
