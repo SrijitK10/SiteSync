@@ -539,38 +539,41 @@ class _ProjectDashboardScreenState
                       ref.read(authProvider.notifier).logout(),
                 ),
                 Expanded(
-                  child: Column(
-                    children: [
-                      AppBar(
-                        automaticallyImplyLeading: false,
-                        titleSpacing: 20,
-                        bottom: PreferredSize(
-                          preferredSize: const Size.fromHeight(4),
-                          child: Container(height: 4, color: accentColor),
-                        ),
-                        title: _buildProjectSwitcherHeader(
-                          context,
-                          resolvedProjectName: resolvedProjectName,
-                          resolvedProjectLocation: resolvedProjectLocation,
-                          accentColor: accentColor,
-                          activeProjects: activeProjects,
-                        ),
-                        actions: [
-                          const SyncStatusPill(),
-                          const SizedBox(width: 6),
-                          const NotificationsBellButton(),
-                          IconButton(
-                            icon: const Icon(Icons.settings_outlined),
-                            tooltip: l.settingsTitle,
-                            onPressed: () => context.push('/settings'),
-                          ),
-                          const SizedBox(width: 8),
-                        ],
+                  child: Scaffold(
+                    backgroundColor: theme.scaffoldBackgroundColor,
+                    appBar: AppBar(
+                      automaticallyImplyLeading: false,
+                      titleSpacing: 20,
+                      bottom: PreferredSize(
+                        preferredSize: const Size.fromHeight(4),
+                        child: Container(height: 4, color: accentColor),
                       ),
-                      if (mismatchProject != null)
-                        _buildGeofenceBanner(context, l, mismatchProject),
-                      Expanded(child: activePage),
-                    ],
+                      title: _buildProjectSwitcherHeader(
+                        context,
+                        resolvedProjectName: resolvedProjectName,
+                        resolvedProjectLocation: resolvedProjectLocation,
+                        accentColor: accentColor,
+                        activeProjects: activeProjects,
+                      ),
+                      actions: [
+                        const SyncStatusPill(),
+                        const SizedBox(width: 6),
+                        const NotificationsBellButton(),
+                        IconButton(
+                          icon: const Icon(Icons.settings_outlined),
+                          tooltip: l.settingsTitle,
+                          onPressed: () => context.push('/settings'),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                    ),
+                    body: Column(
+                      children: [
+                        if (mismatchProject != null)
+                          _buildGeofenceBanner(context, l, mismatchProject),
+                        Expanded(child: activePage),
+                      ],
+                    ),
                   ),
                 ),
               ],

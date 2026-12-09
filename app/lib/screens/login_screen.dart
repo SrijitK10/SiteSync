@@ -324,8 +324,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         const SizedBox(height: 20),
         AppButton(text: l.sendOTP, isLoading: _isLoading, onPressed: _sendOTP),
         const SizedBox(height: 16),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+        Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(l.dontHaveAccount, style: theme.textTheme.bodyMedium),
             TextButton(
@@ -447,8 +448,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         onPressed: _loginWithPassword,
       ),
       const SizedBox(height: 16),
-      Row(
-        mainAxisAlignment: MainAxisAlignment.center,
+      Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(l.dontHaveAccount, style: theme.textTheme.bodyMedium),
           TextButton(

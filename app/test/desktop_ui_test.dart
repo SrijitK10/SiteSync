@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:app/l10n/app_localizations.dart';
@@ -100,6 +101,7 @@ void main() {
   late HttpClientAdapter originalAdapter;
 
   setUp(() {
+    GoogleFonts.config.allowRuntimeFetching = false;
     originalAdapter = apiClient.httpClientAdapter;
     apiClient.httpClientAdapter = _DesktopStubAdapter();
     SharedPreferences.setMockInitialValues({'jwt': 'test-token'});

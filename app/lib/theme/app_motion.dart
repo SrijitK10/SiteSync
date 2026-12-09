@@ -51,6 +51,7 @@ class SmoothTabSwitcher extends StatelessWidget {
       switchOutCurve: AppMotion.exitCurve,
       layoutBuilder: (currentChild, previousChildren) {
         return Stack(
+          fit: StackFit.passthrough,
           alignment: Alignment.topCenter,
           children: [
             ...previousChildren,

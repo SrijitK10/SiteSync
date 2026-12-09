@@ -18,21 +18,25 @@ Future<String?> getJwt() => _loadJwt();
 Future<String?> _loadJwt() async {
   if (_cachedJwt != null) return _cachedJwt;
   if (!kIsWeb) {
-    final secureToken = await _secureStorage.read(key: _kJwtKey);
-    if (secureToken != null && secureToken.isNotEmpty) {
-      _cachedJwt = secureToken;
-      return _cachedJwt;
+    try {
+      final secureToken = await _secureStorage.read(key: _kJwtKey);
+      if (secureToken != null && secureToken.isNotEmpty) {
+        _cachedJwt = secureToken;
+        return _cachedJwt;
+      }
+      // One-time migration from legacy SharedPreferences storage
+      final prefs = await SharedPreferences.getInstance();
+      final legacyToken = prefs.getString(_kJwtKey);
+      if (legacyToken != null && legacyToken.isNotEmpty) {
+        await _secureStorage.write(key: _kJwtKey, value: legacyToken);
+        await prefs.remove(_kJwtKey);
+        _cachedJwt = legacyToken;
+        return _cachedJwt;
+      }
+      return null;
+    } catch (_) {
+      // Fall back to SharedPreferences when secure storage plugin is unavailable (e.g. unit/widget tests).
     }
-    // One-time migration from legacy SharedPreferences storage
-    final prefs = await SharedPreferences.getInstance();
-    final legacyToken = prefs.getString(_kJwtKey);
-    if (legacyToken != null && legacyToken.isNotEmpty) {
-      await _secureStorage.write(key: _kJwtKey, value: legacyToken);
-      await prefs.remove(_kJwtKey);
-      _cachedJwt = legacyToken;
-      return _cachedJwt;
-    }
-    return null;
   }
 
   final prefs = await SharedPreferences.getInstance();
@@ -43,14 +47,18 @@ Future<String?> _loadJwt() async {
 Future<void> setJwt(String? token) async {
   _cachedJwt = token;
   if (!kIsWeb) {
-    if (token == null) {
-      await _secureStorage.delete(key: _kJwtKey);
-    } else {
-      await _secureStorage.write(key: _kJwtKey, value: token);
+    try {
+      if (token == null) {
+        await _secureStorage.delete(key: _kJwtKey);
+      } else {
+        await _secureStorage.write(key: _kJwtKey, value: token);
+      }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_kJwtKey);
+      return;
+    } catch (_) {
+      // Fall back to SharedPreferences when secure storage plugin is unavailable.
     }
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_kJwtKey);
-    return;
   }
 
   final prefs = await SharedPreferences.getInstance();

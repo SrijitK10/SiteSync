@@ -343,8 +343,9 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
           onPressed: _sendOTP,
         ),
         const SizedBox(height: 16),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+        Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(l.alreadyHaveAccount, style: theme.textTheme.bodyMedium),
             TextButton(
@@ -474,8 +475,9 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
         onPressed: _registerWithPassword,
       ),
       const SizedBox(height: 16),
-      Row(
-        mainAxisAlignment: MainAxisAlignment.center,
+      Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(l.alreadyHaveAccount, style: theme.textTheme.bodyMedium),
           TextButton(
