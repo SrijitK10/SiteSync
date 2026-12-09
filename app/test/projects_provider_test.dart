@@ -290,7 +290,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Restore Project'));
+    await tester.tap(find.text('Restore to Active'));
     await tester.pumpAndSettle();
 
     expect(find.text('Active (1)'), findsOneWidget);
