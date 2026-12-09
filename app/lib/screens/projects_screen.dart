@@ -782,8 +782,11 @@ class _ProjectCard extends ConsumerWidget {
                             size: 18,
                           ),
                           const SizedBox(width: 10),
-                          Text(
-                            isArchived ? l.restoreProject : l.archiveProject,
+                          Flexible(
+                            child: Text(
+                              isArchived ? l.restoreProject : l.archiveProject,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ],
                       ),
@@ -798,10 +801,13 @@ class _ProjectCard extends ConsumerWidget {
                             size: 18,
                           ),
                           const SizedBox(width: 10),
-                          Text(
-                            l.permanentDelete,
-                            style: TextStyle(
-                              color: AppTheme.statusDanger(context),
+                          Flexible(
+                            child: Text(
+                              l.permanentDelete,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: AppTheme.statusDanger(context),
+                              ),
                             ),
                           ),
                         ],

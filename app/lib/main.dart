@@ -37,8 +37,6 @@ import 'screens/main_shell_screen.dart';
 import 'screens/assistant_screen.dart';
 import 'screens/my_tasks_screen.dart';
 
-final _shellNavigatorKey = GlobalKey<NavigatorState>();
-
 class _AuthGuard extends ConsumerWidget {
   final Widget child;
   final bool Function(User user)? allowRole;
@@ -159,11 +157,13 @@ class _RouterRefreshNotifier extends ChangeNotifier {
 }
 
 final routerProvider = Provider<GoRouter>((ref) {
+  final rootNavigatorKey = GlobalKey<NavigatorState>();
+  final shellNavigatorKey = GlobalKey<NavigatorState>();
   final refreshNotifier = _RouterRefreshNotifier(ref);
   ref.onDispose(refreshNotifier.dispose);
 
   return GoRouter(
-    navigatorKey: _RupayanAppState.navigatorKey,
+    navigatorKey: rootNavigatorKey,
     initialLocation: '/projects',
     refreshListenable: refreshNotifier,
     redirect: refreshNotifier.redirect,
@@ -213,7 +213,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       ShellRoute(
-        navigatorKey: _shellNavigatorKey,
+        navigatorKey: shellNavigatorKey,
         builder: (context, state, child) =>
             _AuthGuard(child: MainShellScreen(child: child)),
         routes: [
@@ -314,8 +314,7 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
   StreamSubscription<RemoteMessage>? _foregroundMsgSubscription;
   StreamSubscription<List<SharedMediaFile>>? _shareSubscription;
 
-  /// Global navigator key so we can push the share-to-task picker from any context.
-  static final navigatorKey = GlobalKey<NavigatorState>();
+  /// Global scaffold messenger key for web foreground toast alerts.
   static final scaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
 
   Widget _buildAppShell({
@@ -548,7 +547,11 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
     if (files.isEmpty) return;
 
     // Push the share-to-task picker
-    final ctx = navigatorKey.currentContext;
+    final ctx = ref
+        .read(routerProvider)
+        .routerDelegate
+        .navigatorKey
+        .currentContext;
     if (ctx != null) {
       Navigator.of(ctx).push(
         MaterialPageRoute(
