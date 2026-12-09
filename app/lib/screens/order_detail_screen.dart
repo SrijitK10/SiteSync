@@ -5,7 +5,9 @@ import 'package:url_launcher/url_launcher.dart';
 import '../l10n/app_localizations.dart';
 import '../services/api_client.dart';
 import '../services/platform_utils.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_card.dart';
 import '../widgets/task_material_workflow.dart'
     show TaskMaterialDeliverySheet, ReceiptPreviewDialog;
 
@@ -361,7 +363,9 @@ class OrderStatusTimeline extends StatelessWidget {
                   )
                 else
                   const Expanded(child: SizedBox()),
-                Container(
+                AnimatedContainer(
+                  duration: AppMotion.resolve(context, AppMotion.standard),
+                  curve: AppMotion.decelerate,
                   width: isCurrent ? 22 : 18,
                   height: isCurrent ? 22 : 18,
                   decoration: BoxDecoration(
@@ -563,12 +567,16 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
     return Scaffold(
       appBar: AppBar(title: Text(itemName.isEmpty ? l.ordersTab : itemName)),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: AppTheme.cardDecoration(context),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 880),
+          child: ListView(
+            padding: EdgeInsets.all(
+              MediaQuery.sizeOf(context).width >= 640 ? 24 : 16,
+            ),
+            children: [
+              AppCard(
+                padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -626,9 +634,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          Container(
+          AppCard(
             padding: const EdgeInsets.all(16),
-            decoration: AppTheme.cardDecoration(context),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -825,9 +832,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
               ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 8),
-            Container(
+            AppCard(
               padding: const EdgeInsets.all(14),
-              decoration: AppTheme.cardDecoration(context),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -864,6 +870,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             ),
           ],
         ],
+      ),
+        ),
       ),
     );
   }

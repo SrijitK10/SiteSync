@@ -8,7 +8,9 @@ import '../services/api_client.dart';
 import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
 import '../state/projects_provider.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_card.dart';
 import '../widgets/audio_read_aloud_button.dart';
 import '../widgets/task_attachments_widget.dart';
 import '../widgets/task_dependency_badge.dart';
@@ -288,7 +290,7 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
             )
           : Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 920),
+                constraints: const BoxConstraints(maxWidth: 1080),
                 child: Column(
                   children: [
                     if (distinctProjectIds.length > 1)
@@ -343,62 +345,106 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
                         ),
                       ),
                     Expanded(
-                      child: visibleTasks.isEmpty
-                          ? RefreshIndicator(
-                              onRefresh: _loadTasks,
-                              child: ListView(
-                                children: [
-                                  const SizedBox(height: 80),
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 24,
-                                    ),
-                                    child: Center(
-                                      child: Column(
-                                        children: [
-                                          Icon(
-                                            Icons.task_alt_rounded,
-                                            size: 48,
-                                            color: cs.onSurfaceVariant,
-                                          ),
-                                          const SizedBox(height: 12),
-                                          Text(
-                                            _allTasks.isEmpty
-                                                ? l.noAssignedTasksTitle
-                                                : l.noTasksInFilterTitle,
-                                            textAlign: TextAlign.center,
-                                            style: Theme.of(
-                                              context,
-                                            ).textTheme.titleMedium,
-                                          ),
-                                          if (_allTasks.isEmpty) ...[
-                                            const SizedBox(height: 6),
-                                            Text(
-                                              l.noAssignedTasksSubtitle,
-                                              textAlign: TextAlign.center,
-                                              style: TextStyle(
-                                                color: cs.onSurfaceVariant,
-                                              ),
+                      child: SmoothTabSwitcher(
+                        child: visibleTasks.isEmpty
+                            ? RefreshIndicator(
+                                key: ValueKey(
+                                  'empty_${_tabController.index}_$_selectedProjectFilter',
+                                ),
+                                onRefresh: _loadTasks,
+                                child: ListView(
+                                  children: [
+                                    const SizedBox(height: 80),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 24,
+                                      ),
+                                      child: Center(
+                                        child: Column(
+                                          children: [
+                                            Icon(
+                                              Icons.task_alt_rounded,
+                                              size: 48,
+                                              color: cs.onSurfaceVariant,
                                             ),
+                                            const SizedBox(height: 12),
+                                            Text(
+                                              _allTasks.isEmpty
+                                                  ? l.noAssignedTasksTitle
+                                                  : l.noTasksInFilterTitle,
+                                              textAlign: TextAlign.center,
+                                              style: Theme.of(
+                                                context,
+                                              ).textTheme.titleMedium,
+                                            ),
+                                            if (_allTasks.isEmpty) ...[
+                                              const SizedBox(height: 6),
+                                              Text(
+                                                l.noAssignedTasksSubtitle,
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                  color: cs.onSurfaceVariant,
+                                                ),
+                                              ),
+                                            ],
                                           ],
-                                        ],
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
+                              )
+                            : RefreshIndicator(
+                                key: ValueKey(
+                                  'tasks_${_tabController.index}_$_selectedProjectFilter',
+                                ),
+                                onRefresh: _loadTasks,
+                                child: LayoutBuilder(
+                                  builder: (context, constraints) {
+                                    if (constraints.maxWidth >= 820) {
+                                      final itemWidth =
+                                          (constraints.maxWidth - 48) / 2;
+                                      return ListView(
+                                        padding: const EdgeInsets.all(20),
+                                        children: [
+                                          Wrap(
+                                            spacing: 12,
+                                            runSpacing: 12,
+                                            children: [
+                                              for (int idx = 0;
+                                                  idx < visibleTasks.length;
+                                                  idx++)
+                                                SizedBox(
+                                                  width: itemWidth,
+                                                  child: StaggeredEntrance(
+                                                    index: idx,
+                                                    child: _buildTaskCard(
+                                                      visibleTasks[idx],
+                                                      canEdit,
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ],
+                                      );
+                                    }
+
+                                    return ListView.separated(
+                                      padding: const EdgeInsets.all(16),
+                                      itemCount: visibleTasks.length,
+                                      separatorBuilder: (_, _) =>
+                                          const SizedBox(height: 10),
+                                      itemBuilder: (context, idx) =>
+                                          _buildTaskCard(
+                                            visibleTasks[idx],
+                                            canEdit,
+                                          ),
+                                    );
+                                  },
+                                ),
                               ),
-                            )
-                          : RefreshIndicator(
-                              onRefresh: _loadTasks,
-                              child: ListView.separated(
-                                padding: const EdgeInsets.all(16),
-                                itemCount: visibleTasks.length,
-                                separatorBuilder: (_, _) =>
-                                    const SizedBox(height: 10),
-                                itemBuilder: (context, idx) =>
-                                    _buildTaskCard(visibleTasks[idx], canEdit),
-                              ),
-                            ),
+                      ),
                     ),
                   ],
                 ),
@@ -432,139 +478,106 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
     final isOverdue = !isDone && dueDay != null && dueDay.isBefore(today);
     final isDueToday = !isDone && dueDay != null && dueDay == today;
 
-    return Material(
-      color: cs.surface,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        onTap: () => _openTaskDetail(task),
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          decoration: AppTheme.cardDecoration(context),
-          clipBehavior: Clip.antiAlias,
-          child: Stack(
-            children: [
-              Positioned(
-                left: 0,
-                top: 0,
-                bottom: 0,
-                width: 4,
-                child: ColoredBox(color: accent),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(10, 12, 12, 12),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(10, 12, 14, 12),
+      accentBandColor: accent,
+      accentBandSide: AppCardAccentSide.left,
+      onTap: () => _openTaskDetail(task),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          IconButton(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            icon: Icon(
+              isDone
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_unchecked_rounded,
+              color: TaskViewHelpers.statusColor(context, status),
+            ),
+            onPressed: canEdit ? () => _toggleTaskStatus(task) : null,
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$projectName · $location',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Row(
                   children: [
-                    IconButton(
-                      constraints: const BoxConstraints(
-                        minWidth: 48,
-                        minHeight: 48,
-                      ),
-                      icon: Icon(
-                        isDone
-                            ? Icons.check_circle_rounded
-                            : Icons.radio_button_unchecked_rounded,
-                        color: TaskViewHelpers.statusColor(context, status),
-                      ),
-                      onPressed: canEdit ? () => _toggleTaskStatus(task) : null,
-                    ),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '$projectName · $location',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: cs.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  title,
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    decoration: isDone
-                                        ? TextDecoration.lineThrough
-                                        : null,
-                                    color: isDone
-                                        ? cs.onSurfaceVariant
-                                        : cs.onSurface,
-                                  ),
-                                ),
-                              ),
-                              AudioReadAloudButton(
-                                text: title,
-                                translations: task['translations'] is Map
-                                    ? Map<String, dynamic>.from(
-                                        task['translations'] as Map,
-                                      )
-                                    : null,
-                                iconSize: 18,
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            children: [
-                              if (subtasks.isNotEmpty)
-                                Text(
-                                  l.stepsProgressLabel(
-                                    doneSub,
-                                    subtasks.length,
-                                  ),
-                                  style: AppTheme.tabular(
-                                    TextStyle(
-                                      fontSize: 12,
-                                      color: cs.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ),
-                              if (dueDt != null)
-                                Text(
-                                  isOverdue
-                                      ? l.overdueBadge
-                                      : (isDueToday
-                                            ? l.dueTodayBadge
-                                            : l.dueOnDate(
-                                                DateFormat(
-                                                  'dd MMM',
-                                                ).format(dueDt),
-                                              )),
-                                  style: AppTheme.tabular(
-                                    TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: (isOverdue || isDueToday)
-                                          ? FontWeight.w700
-                                          : FontWeight.w500,
-                                      color: isOverdue
-                                          ? AppTheme.statusDanger(context)
-                                          : (isDueToday
-                                                ? AppTheme.statusWarning(
-                                                    context,
-                                                  )
-                                                : cs.onSurfaceVariant),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
+                      child: Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          decoration: isDone
+                              ? TextDecoration.lineThrough
+                              : null,
+                          color: isDone ? cs.onSurfaceVariant : cs.onSurface,
+                        ),
                       ),
+                    ),
+                    AudioReadAloudButton(
+                      text: title,
+                      translations: task['translations'] is Map
+                          ? Map<String, dynamic>.from(
+                              task['translations'] as Map,
+                            )
+                          : null,
+                      iconSize: 18,
                     ),
                   ],
                 ),
-              ),
-            ],
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    if (subtasks.isNotEmpty)
+                      Text(
+                        l.stepsProgressLabel(doneSub, subtasks.length),
+                        style: AppTheme.tabular(
+                          TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                        ),
+                      ),
+                    if (dueDt != null)
+                      Text(
+                        isOverdue
+                            ? l.overdueBadge
+                            : (isDueToday
+                                  ? l.dueTodayBadge
+                                  : l.dueOnDate(
+                                      DateFormat('dd MMM').format(dueDt),
+                                    )),
+                        style: AppTheme.tabular(
+                          TextStyle(
+                            fontSize: 12,
+                            fontWeight: (isOverdue || isDueToday)
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: isOverdue
+                                ? AppTheme.statusDanger(context)
+                                : (isDueToday
+                                      ? AppTheme.statusWarning(context)
+                                      : cs.onSurfaceVariant),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

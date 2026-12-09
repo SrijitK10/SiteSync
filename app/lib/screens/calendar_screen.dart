@@ -8,7 +8,9 @@ import '../l10n/app_localizations.dart';
 import '../services/api_client.dart';
 import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_card.dart';
 import '../widgets/task_attachments_widget.dart';
 import '../widgets/task_dependency_badge.dart';
 import '../widgets/task_detail_sheet.dart';
@@ -177,51 +179,60 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     }
 
     if (isWide) {
-      return Padding(
-        padding: const EdgeInsets.all(20),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 390,
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: AppTheme.cardDecoration(context),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1180),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 390,
+                  child: AppCard(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Expanded(
-                          child: Text(
-                            l.scheduleTitle,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(fontWeight: FontWeight.w700),
-                          ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                l.scheduleTitle,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: l.refresh,
+                              icon: const Icon(Icons.refresh_rounded),
+                              onPressed: _fetchTasks,
+                            ),
+                          ],
                         ),
-                        IconButton(
-                          tooltip: l.refresh,
-                          icon: const Icon(Icons.refresh_rounded),
-                          onPressed: _fetchTasks,
-                        ),
+                        const SizedBox(height: 6),
+                        _buildCalendar(cs),
                       ],
                     ),
-                    const SizedBox(height: 6),
-                    _buildCalendar(cs),
-                  ],
+                  ),
                 ),
-              ),
+                const SizedBox(width: 18),
+                Expanded(
+                  child: AppCard(
+                    padding: EdgeInsets.zero,
+                    child: SmoothTabSwitcher(
+                      child: KeyedSubtree(
+                        key: ValueKey(_dateOnly(_selectedDay)),
+                        child: _buildDaySchedule(canEdit),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: 18),
-            Expanded(
-              child: Container(
-                decoration: AppTheme.cardDecoration(context),
-                child: _buildDaySchedule(canEdit),
-              ),
-            ),
-          ],
+          ),
         ),
       );
     }
@@ -333,9 +344,8 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
         ),
         const SizedBox(height: 10),
         if (dayTasks.isEmpty)
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
-            decoration: AppTheme.cardDecoration(context, radius: 10),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 16),
             child: Column(
               children: [
                 Icon(

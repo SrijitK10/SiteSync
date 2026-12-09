@@ -7,6 +7,7 @@ import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
 import '../state/projects_provider.dart';
 import '../state/unread_tracker_provider.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_button.dart';
 import '../widgets/app_card.dart';
@@ -253,29 +254,33 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
         titleSpacing: isWide ? 24 : 12,
         title: Row(
           children: [
-            Container(
-              padding: theme.brightness == Brightness.dark
-                  ? const EdgeInsets.symmetric(horizontal: 6, vertical: 3)
-                  : EdgeInsets.zero,
-              decoration: theme.brightness == Brightness.dark
-                  ? BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.94),
-                      borderRadius: BorderRadius.circular(8),
-                    )
-                  : null,
-              child: Image.asset(
-                'assets/images/rppl.png',
-                height: isWide ? 36 : 26,
-                fit: BoxFit.contain,
+            if (!isWide) ...[
+              Container(
+                padding: theme.brightness == Brightness.dark
+                    ? const EdgeInsets.symmetric(horizontal: 6, vertical: 3)
+                    : EdgeInsets.zero,
+                decoration: theme.brightness == Brightness.dark
+                    ? BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.94),
+                        borderRadius: BorderRadius.circular(8),
+                      )
+                    : null,
+                child: Image.asset(
+                  'assets/images/rppl.png',
+                  height: 26,
+                  fit: BoxFit.contain,
+                ),
               ),
-            ),
-            SizedBox(width: isWide ? 12 : 8),
+              const SizedBox(width: 8),
+            ],
             Flexible(
               child: Text(
                 l.navProjects,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleLarge,
+                style: isWide
+                    ? theme.textTheme.displayLarge
+                    : theme.textTheme.titleLarge,
               ),
             ),
           ],
@@ -529,71 +534,135 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                       child: RefreshIndicator(
                         onRefresh: () =>
                             ref.read(projectsProvider.notifier).refresh(),
-                        child: filteredProjects.isEmpty
-                            ? ListView(
-                                physics: const AlwaysScrollableScrollPhysics(),
-                                padding: const EdgeInsets.all(32),
-                                children: [
-                                  const SizedBox(height: 48),
-                                  Center(
-                                    child: Column(
-                                      children: [
-                                        Icon(
-                                          _searchQuery.trim().isNotEmpty
-                                              ? Icons.search_off_rounded
-                                              : Icons.apartment_outlined,
-                                          size: 48,
-                                          color:
-                                              theme.textTheme.bodySmall?.color,
-                                        ),
-                                        const SizedBox(height: 12),
-                                        Text(
-                                          _searchQuery.trim().isNotEmpty
-                                              ? l.noProjectsMatch
-                                              : (_selectedTab == 1
-                                                    ? l.noArchivedProjects
-                                                    : l.noProjectsFound),
-                                          style: theme.textTheme.bodyLarge,
-                                          textAlign: TextAlign.center,
-                                        ),
-                                        if (canManageProjects &&
-                                            _selectedTab == 0 &&
-                                            _searchQuery.trim().isEmpty) ...[
-                                          const SizedBox(height: 16),
-                                          FilledButton.icon(
-                                            onPressed: () =>
-                                                BlueprintWizardDialog.show(
-                                                  context,
-                                                ),
-                                            icon: const Icon(Icons.add),
-                                            label: Text(l.createProject),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
+                        child: SmoothTabSwitcher(
+                          child: filteredProjects.isEmpty
+                              ? ListView(
+                                  key: ValueKey(
+                                    'empty_${_selectedTab}_${_searchQuery.isNotEmpty}',
                                   ),
-                                ],
-                              )
-                            : LayoutBuilder(
-                                builder: (context, constraints) {
-                                  if (constraints.maxWidth >= 640) {
-                                    return GridView.builder(
+                                  physics:
+                                      const AlwaysScrollableScrollPhysics(),
+                                  padding: const EdgeInsets.all(32),
+                                  children: [
+                                    const SizedBox(height: 48),
+                                    Center(
+                                      child: Column(
+                                        children: [
+                                          Icon(
+                                            _searchQuery.trim().isNotEmpty
+                                                ? Icons.search_off_rounded
+                                                : Icons.apartment_outlined,
+                                            size: 48,
+                                            color: theme
+                                                .textTheme
+                                                .bodySmall
+                                                ?.color,
+                                          ),
+                                          const SizedBox(height: 12),
+                                          Text(
+                                            _searchQuery.trim().isNotEmpty
+                                                ? l.noProjectsMatch
+                                                : (_selectedTab == 1
+                                                      ? l.noArchivedProjects
+                                                      : l.noProjectsFound),
+                                            style: theme.textTheme.bodyLarge,
+                                            textAlign: TextAlign.center,
+                                          ),
+                                          if (canManageProjects &&
+                                              _selectedTab == 0 &&
+                                              _searchQuery
+                                                  .trim()
+                                                  .isEmpty) ...[
+                                            const SizedBox(height: 16),
+                                            FilledButton.icon(
+                                              onPressed: () =>
+                                                  BlueprintWizardDialog.show(
+                                                    context,
+                                                  ),
+                                              icon: const Icon(Icons.add),
+                                              label: Text(l.createProject),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              : LayoutBuilder(
+                                  key: ValueKey('list_$_selectedTab'),
+                                  builder: (context, constraints) {
+                                    final textScale = MediaQuery.textScalerOf(
+                                      context,
+                                    ).scale(1.0);
+                                    final gridExtent =
+                                        (164 * textScale).clamp(164.0, 224.0);
+                                    if (constraints.maxWidth >= 640) {
+                                      return GridView.builder(
+                                        physics:
+                                            const AlwaysScrollableScrollPhysics(),
+                                        padding: const EdgeInsets.fromLTRB(
+                                          24,
+                                          12,
+                                          24,
+                                          24,
+                                        ),
+                                        gridDelegate:
+                                            SliverGridDelegateWithMaxCrossAxisExtent(
+                                              maxCrossAxisExtent: 380,
+                                              mainAxisSpacing: 14,
+                                              crossAxisSpacing: 14,
+                                              mainAxisExtent: gridExtent,
+                                            ),
+                                        itemCount: filteredProjects.length,
+                                        itemBuilder: (context, index) {
+                                          final project =
+                                              filteredProjects[index];
+                                          return StaggeredEntrance(
+                                            index: index,
+                                            child: _ProjectCard(
+                                              key: ValueKey(project['id']),
+                                              project: project,
+                                              canManageProjects:
+                                                  canManageProjects,
+                                              onOpen: () => _openProject(
+                                                context,
+                                                project,
+                                              ),
+                                              onArchive: () {
+                                                final isArchived =
+                                                    (project['status'] ??
+                                                        'active') ==
+                                                    'archived';
+                                                _toggleArchive(
+                                                  context,
+                                                  project['id'].toString(),
+                                                  !isArchived,
+                                                );
+                                              },
+                                              onDelete: () => _confirmDelete(
+                                                context,
+                                                project['id'].toString(),
+                                                project['name']?.toString() ??
+                                                    l.projectLabel,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      );
+                                    }
+
+                                    return ListView.separated(
                                       physics:
                                           const AlwaysScrollableScrollPhysics(),
                                       padding: const EdgeInsets.fromLTRB(
-                                        24,
-                                        12,
-                                        24,
+                                        16,
+                                        8,
+                                        16,
                                         24,
                                       ),
-                                      gridDelegate:
-                                          const SliverGridDelegateWithMaxCrossAxisExtent(
-                                            maxCrossAxisExtent: 380,
-                                            mainAxisSpacing: 14,
-                                            crossAxisSpacing: 14,
-                                            mainAxisExtent: 156,
-                                          ),
                                       itemCount: filteredProjects.length,
+                                      separatorBuilder: (_, _) =>
+                                          const SizedBox(height: 10),
                                       itemBuilder: (context, index) {
                                         final project = filteredProjects[index];
                                         return _ProjectCard(
@@ -622,49 +691,9 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                                         );
                                       },
                                     );
-                                  }
-
-                                  return ListView.separated(
-                                    physics:
-                                        const AlwaysScrollableScrollPhysics(),
-                                    padding: const EdgeInsets.fromLTRB(
-                                      16,
-                                      8,
-                                      16,
-                                      24,
-                                    ),
-                                    itemCount: filteredProjects.length,
-                                    separatorBuilder: (_, _) =>
-                                        const SizedBox(height: 10),
-                                    itemBuilder: (context, index) {
-                                      final project = filteredProjects[index];
-                                      return _ProjectCard(
-                                        key: ValueKey(project['id']),
-                                        project: project,
-                                        canManageProjects: canManageProjects,
-                                        onOpen: () =>
-                                            _openProject(context, project),
-                                        onArchive: () {
-                                          final isArchived =
-                                              (project['status'] ?? 'active') ==
-                                              'archived';
-                                          _toggleArchive(
-                                            context,
-                                            project['id'].toString(),
-                                            !isArchived,
-                                          );
-                                        },
-                                        onDelete: () => _confirmDelete(
-                                          context,
-                                          project['id'].toString(),
-                                          project['name']?.toString() ??
-                                              l.projectLabel,
-                                        ),
-                                      );
-                                    },
-                                  );
-                                },
-                              ),
+                                  },
+                                ),
+                        ),
                       ),
                     ),
                   ],
@@ -706,146 +735,168 @@ class _ProjectCard extends ConsumerWidget {
     final unreadCountAsync = ref.watch(projectUnreadCountProvider(projectId));
 
     return AppCard(
-      padding: EdgeInsets.zero,
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),
+      accentBandColor: accentColor,
+      accentBandSide: AppCardAccentSide.top,
       onTap: onOpen,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+        crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Signature Project Color Band
-          Container(height: 4, color: accentColor),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleLarge,
-                        ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleLarge,
+                  ),
+                ),
+              ),
+              if (canManageProjects)
+                PopupMenuButton<String>(
+                  icon: Icon(
+                    Icons.more_vert,
+                    color: theme.textTheme.bodySmall?.color,
+                  ),
+                  onSelected: (val) {
+                    if (val == 'archive') {
+                      onArchive();
+                    } else if (val == 'delete') {
+                      onDelete();
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'archive',
+                      child: Row(
+                        children: [
+                          Icon(
+                            isArchived
+                                ? Icons.unarchive_outlined
+                                : Icons.archive_outlined,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            isArchived ? l.restoreProject : l.archiveProject,
+                          ),
+                        ],
                       ),
                     ),
-                    if (canManageProjects)
-                      PopupMenuButton<String>(
-                        icon: Icon(
-                          Icons.more_vert,
-                          color: theme.textTheme.bodySmall?.color,
-                        ),
-                        onSelected: (val) {
-                          if (val == 'archive') {
-                            onArchive();
-                          } else if (val == 'delete') {
-                            onDelete();
-                          }
-                        },
-                        itemBuilder: (_) => [
-                          PopupMenuItem(
-                            value: 'archive',
-                            child: Row(
-                              children: [
-                                Icon(
-                                  isArchived
-                                      ? Icons.unarchive_outlined
-                                      : Icons.archive_outlined,
-                                  size: 18,
-                                ),
-                                const SizedBox(width: 10),
-                                Text(
-                                  isArchived
-                                      ? l.restoreProject
-                                      : l.archiveProject,
-                                ),
-                              ],
-                            ),
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.delete_outline,
+                            color: AppTheme.statusDanger(context),
+                            size: 18,
                           ),
-                          PopupMenuItem(
-                            value: 'delete',
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.delete_outline,
-                                  color: AppTheme.statusDanger(context),
-                                  size: 18,
-                                ),
-                                const SizedBox(width: 10),
-                                Text(
-                                  l.permanentDelete,
-                                  style: TextStyle(
-                                    color: AppTheme.statusDanger(context),
-                                  ),
-                                ),
-                              ],
+                          const SizedBox(width: 10),
+                          Text(
+                            l.permanentDelete,
+                            style: TextStyle(
+                              color: AppTheme.statusDanger(context),
                             ),
                           ),
                         ],
-                      )
-                    else
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4, right: 8),
-                        child: Icon(
-                          Icons.chevron_right,
-                          color: theme.textTheme.bodySmall?.color,
-                        ),
                       ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Icon(
-                      Icons.location_on_outlined,
-                      size: 15,
-                      color: theme.textTheme.bodySmall?.color,
                     ),
-                    const SizedBox(width: 4),
-                    Expanded(
+                  ],
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, right: 8),
+                  child: Icon(
+                    Icons.chevron_right,
+                    color: theme.textTheme.bodySmall?.color,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Icon(
+                Icons.location_on_outlined,
+                size: 15,
+                color: theme.textTheme.bodySmall?.color,
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  location.isEmpty ? l.locationNotAdded : location,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          unreadCountAsync.maybeWhen(
+            data: (count) {
+              final label = count <= 0
+                  ? l.upToDate
+                  : count == 1
+                  ? l.oneUpdate
+                  : l.manyUpdates(count);
+              final hasUpdates = count > 0;
+              final statusColor = hasUpdates
+                  ? AppTheme.statusDanger(context)
+                  : AppTheme.statusSuccess(context);
+              return Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: hasUpdates
+                      ? statusColor.withValues(alpha: 0.1)
+                      : AppTheme.secondarySurfaceColor(context),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: hasUpdates
+                            ? statusColor
+                            : theme.textTheme.bodySmall?.color,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
                       child: Text(
-                        location.isEmpty ? l.locationNotAdded : location,
+                        label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall,
+                        style: AppTheme.tabular(
+                          theme.textTheme.labelMedium!.copyWith(
+                            color: hasUpdates
+                                ? statusColor
+                                : theme.textTheme.bodySmall?.color,
+                            fontWeight: hasUpdates
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                          ),
+                        ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                unreadCountAsync.maybeWhen(
-                  data: (count) {
-                    final label = count <= 0
-                        ? l.upToDate
-                        : count == 1
-                        ? l.oneUpdate
-                        : l.manyUpdates(count);
-                    final hasUpdates = count > 0;
-                    return Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTheme.tabular(
-                        theme.textTheme.labelMedium!.copyWith(
-                          color: hasUpdates
-                              ? AppTheme.statusDanger(context)
-                              : theme.textTheme.bodySmall?.color,
-                          fontWeight: hasUpdates
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                        ),
-                      ),
-                    );
-                  },
-                  orElse: () =>
-                      Text(l.upToDate, style: theme.textTheme.labelMedium),
-                ),
-              ],
-            ),
+              );
+            },
+            orElse: () => Text(l.upToDate, style: theme.textTheme.labelMedium),
           ),
         ],
       ),

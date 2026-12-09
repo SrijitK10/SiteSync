@@ -8,8 +8,10 @@ import '../services/api_client.dart';
 import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
 import '../state/unread_tracker_provider.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
 import '../widgets/ai_milestone_generator_sheet.dart';
+import '../widgets/app_card.dart';
 import '../widgets/assignee_selector.dart';
 import '../widgets/audio_read_aloud_button.dart';
 import '../widgets/sync_status_pill.dart';
@@ -519,42 +521,46 @@ class _FlatTasksScreenState extends ConsumerState<FlatTasksScreen> {
                           ),
                         ),
                         Expanded(
-                          child: visibleTasks.isEmpty
-                              ? RefreshIndicator(
-                                  onRefresh: _loadInitialData,
-                                  child: ListView(
-                                    children: [
-                                      const SizedBox(height: 80),
-                                      Center(
-                                        child: Text(
-                                          l.noTasksYet,
-                                          style: TextStyle(
-                                            color: cs.onSurfaceVariant,
+                          child: SmoothTabSwitcher(
+                            child: visibleTasks.isEmpty
+                                ? RefreshIndicator(
+                                    key: ValueKey('empty_$_activeFilter'),
+                                    onRefresh: _loadInitialData,
+                                    child: ListView(
+                                      children: [
+                                        const SizedBox(height: 80),
+                                        Center(
+                                          child: Text(
+                                            l.noTasksYet,
+                                            style: TextStyle(
+                                              color: cs.onSurfaceVariant,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                    ],
-                                  ),
-                                )
-                              : RefreshIndicator(
-                                  onRefresh: _loadInitialData,
-                                  child: ListView.separated(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      16,
-                                      16,
-                                      16,
-                                      96,
+                                      ],
                                     ),
-                                    itemCount: visibleTasks.length,
-                                    separatorBuilder: (_, _) =>
-                                        const SizedBox(height: 10),
-                                    itemBuilder: (context, idx) =>
-                                        _buildTaskRow(
-                                          visibleTasks[idx],
-                                          canEdit,
-                                        ),
+                                  )
+                                : RefreshIndicator(
+                                    key: ValueKey('tasks_$_activeFilter'),
+                                    onRefresh: _loadInitialData,
+                                    child: ListView.separated(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        16,
+                                        16,
+                                        16,
+                                        96,
+                                      ),
+                                      itemCount: visibleTasks.length,
+                                      separatorBuilder: (_, _) =>
+                                          const SizedBox(height: 10),
+                                      itemBuilder: (context, idx) =>
+                                          _buildTaskRow(
+                                            visibleTasks[idx],
+                                            canEdit,
+                                          ),
+                                    ),
                                   ),
-                                ),
+                          ),
                         ),
                       ],
                     ),
@@ -599,125 +605,107 @@ class _FlatTasksScreenState extends ConsumerState<FlatTasksScreen> {
               ? AssigneeSelector.getUserName(task['assignee'], l)
               : '');
 
-    return Material(
-      color: cs.surface,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        onTap: () => _openTaskDetail(task),
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(8, 12, 12, 12),
-          decoration: AppTheme.cardDecoration(context),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              IconButton(
-                constraints:
-                    const BoxConstraints(minWidth: 48, minHeight: 48),
-                icon: Icon(
-                  isDone
-                      ? Icons.check_circle_rounded
-                      : Icons.radio_button_unchecked_rounded,
-                  color: TaskViewHelpers.statusColor(context, status),
-                ),
-                onPressed: canEdit ? () => _toggleTaskStatus(task) : null,
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(8, 12, 12, 12),
+      onTap: () => _openTaskDetail(task),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          IconButton(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            icon: Icon(
+              isDone
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_unchecked_rounded,
+              color: TaskViewHelpers.statusColor(context, status),
+            ),
+            onPressed: canEdit ? () => _toggleTaskStatus(task) : null,
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            title,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              decoration:
-                                  isDone ? TextDecoration.lineThrough : null,
-                              color:
-                                  isDone ? cs.onSurfaceVariant : cs.onSurface,
-                            ),
-                          ),
-                        ),
-                        AudioReadAloudButton(
-                          text: title,
-                          translations: task['translations'] is Map
-                              ? Map<String, dynamic>.from(
-                                  task['translations'] as Map,
-                                )
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          decoration: isDone
+                              ? TextDecoration.lineThrough
                               : null,
-                          iconSize: 18,
+                          color: isDone ? cs.onSurfaceVariant : cs.onSurface,
                         ),
-                      ],
+                      ),
                     ),
-                    const SizedBox(height: 4),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        if (milestone.isNotEmpty)
-                          Text(
-                            milestone,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: cs.onSurfaceVariant,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        if (assigneeName.isNotEmpty)
-                          Text(
-                            '· $assigneeName',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: cs.onSurfaceVariant,
-                            ),
-                          ),
-                        if (subtasks.isNotEmpty)
-                          Text(
-                            '· ${l.stepsProgressLabel(doneSub, subtasks.length)}',
-                            style: AppTheme.tabular(
-                              TextStyle(
-                                fontSize: 12,
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        if (dueDt != null)
-                          Text(
-                            '· ${DateFormat('dd MMM').format(dueDt.toLocal())}',
-                            style: AppTheme.tabular(
-                              TextStyle(
-                                fontSize: 12,
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        if (needsFollowUp)
-                          Text(
-                            '· ${l.needsFollowUpBadge}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.statusWarning(context),
-                            ),
-                          ),
-                      ],
+                    AudioReadAloudButton(
+                      text: title,
+                      translations: task['translations'] is Map
+                          ? Map<String, dynamic>.from(
+                              task['translations'] as Map,
+                            )
+                          : null,
+                      iconSize: 18,
                     ),
-                    const SizedBox(height: 4),
-                    TaskDependencyBadge(task: task, allTasks: _tasks),
                   ],
                 ),
-              ),
-              Icon(
-                Icons.chevron_right_rounded,
-                color: cs.onSurfaceVariant,
-              ),
-            ],
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    if (milestone.isNotEmpty)
+                      Text(
+                        milestone,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cs.onSurfaceVariant,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    if (assigneeName.isNotEmpty)
+                      Text(
+                        '· $assigneeName',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    if (subtasks.isNotEmpty)
+                      Text(
+                        '· ${l.stepsProgressLabel(doneSub, subtasks.length)}',
+                        style: AppTheme.tabular(
+                          TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                        ),
+                      ),
+                    if (dueDt != null)
+                      Text(
+                        '· ${DateFormat('dd MMM').format(dueDt.toLocal())}',
+                        style: AppTheme.tabular(
+                          TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                        ),
+                      ),
+                    if (needsFollowUp)
+                      Text(
+                        '· ${l.needsFollowUpBadge}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.statusWarning(context),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                TaskDependencyBadge(task: task, allTasks: _tasks),
+              ],
+            ),
           ),
-        ),
+          Icon(Icons.chevron_right_rounded, color: cs.onSurfaceVariant),
+        ],
       ),
     );
   }

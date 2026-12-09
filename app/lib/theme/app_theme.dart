@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'app_motion.dart';
 
 class AppTheme {
   static const Color _lightPrimary = Color(0xFF16324F);
@@ -63,9 +64,11 @@ class AppTheme {
     return '#${value.toRadixString(16).padLeft(6, '0').toUpperCase()}';
   }
 
-  static bool get _isWindowsDesktopPlatform {
+  static bool get _isDesktopPlatform {
     if (kIsWeb) return false;
-    return defaultTargetPlatform == TargetPlatform.windows;
+    return defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.linux;
   }
 
   static Color outlineColor(BuildContext context) {
@@ -78,6 +81,12 @@ class AppTheme {
     return Theme.of(context).brightness == Brightness.dark
         ? _darkSurfaceSecondary
         : _lightSurfaceSecondary;
+  }
+
+  static Color sidebarSurfaceColor(BuildContext context) {
+    return Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFF0E1727)
+        : const Color(0xFFFAFBFD);
   }
 
   static Color statusSuccess(BuildContext context) =>
@@ -110,8 +119,8 @@ class AppTheme {
     );
   }
 
-  /// Presents a centered Material dialog on wide screens (`>= 640dp`) and a
-  /// modal bottom sheet on compact screens.
+  /// Presents a centered Material dialog with smooth deceleration on wide
+  /// screens (`>= 640dp`) and a modal bottom sheet on compact screens.
   static Future<T?> showAdaptiveSheet<T>({
     required BuildContext context,
     required WidgetBuilder builder,
@@ -119,13 +128,19 @@ class AppTheme {
   }) {
     final isWide = MediaQuery.of(context).size.width >= 640;
     if (isWide) {
-      return showDialog<T>(
+      final reduce = AppMotion.reduceMotion(context);
+      return showGeneralDialog<T>(
         context: context,
         useRootNavigator: true,
-        builder: (ctx) => Dialog(
+        barrierDismissible: true,
+        barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+        barrierColor: Colors.black.withValues(alpha: 0.42),
+        transitionDuration: reduce ? Duration.zero : AppMotion.dialogEnter,
+        pageBuilder: (ctx, animation, secondaryAnimation) => Dialog(
           insetPadding: const EdgeInsets.all(24),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: outlineColor(ctx)),
           ),
           child: ConstrainedBox(
             constraints: BoxConstraints(
@@ -138,6 +153,19 @@ class AppTheme {
             ),
           ),
         ),
+        transitionBuilder: (ctx, animation, secondaryAnimation, child) {
+          if (reduce) return child;
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: AppMotion.decelerate,
+            reverseCurve: AppMotion.exitCurve,
+          );
+          final scale = Tween<double>(begin: 0.96, end: 1.0).animate(curved);
+          return FadeTransition(
+            opacity: curved,
+            child: ScaleTransition(scale: scale, child: child),
+          );
+        },
       );
     }
 
@@ -160,7 +188,7 @@ class AppTheme {
 
   static ThemeData _buildTheme(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
-    final isWindows = _isWindowsDesktopPlatform;
+    final isDesktop = _isDesktopPlatform;
     final primary = isDark ? _darkPrimary : _lightPrimary;
     final secondary = isDark ? _darkAccent : _lightAccent;
     final surface = isDark ? _darkSurface : _lightSurface;
@@ -209,6 +237,13 @@ class AppTheme {
       shadowColor: Colors.black.withValues(alpha: isDark ? 0.28 : 0.08),
       cardColor: surface,
       visualDensity: VisualDensity.standard,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.windows: DesktopPageTransitionsBuilder(),
+          TargetPlatform.macOS: DesktopPageTransitionsBuilder(),
+          TargetPlatform.linux: DesktopPageTransitionsBuilder(),
+        },
+      ),
       appBarTheme: AppBarTheme(
         backgroundColor: surface,
         foregroundColor: textPrimary,
@@ -216,7 +251,7 @@ class AppTheme {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
-        toolbarHeight: isWindows ? 64 : kToolbarHeight,
+        toolbarHeight: isDesktop ? 62 : kToolbarHeight,
         iconTheme: IconThemeData(color: textPrimary),
         actionsIconTheme: IconThemeData(color: textPrimary),
         systemOverlayStyle: SystemUiOverlayStyle(
@@ -468,11 +503,16 @@ class AppTheme {
         textStyle: GoogleFonts.inter(color: textPrimary, fontSize: 14),
       ),
       scrollbarTheme: ScrollbarThemeData(
-        thumbColor: WidgetStatePropertyAll(
-          textSecondary.withValues(alpha: 0.35),
-        ),
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.hovered) ||
+              states.contains(WidgetState.dragged)) {
+            return textSecondary.withValues(alpha: 0.6);
+          }
+          return textSecondary.withValues(alpha: 0.32);
+        }),
         radius: const Radius.circular(999),
-        thickness: WidgetStatePropertyAll(isWindows ? 8 : 6),
+        thickness: WidgetStatePropertyAll(isDesktop ? 7 : 6),
+        thumbVisibility: WidgetStatePropertyAll(isDesktop),
       ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: isDark ? const Color(0xFF1F2D42) : _lightPrimary,

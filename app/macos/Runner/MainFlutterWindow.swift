@@ -4,9 +4,13 @@ import FlutterMacOS
 class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
-    let windowFrame = self.frame
+    let targetSize = NSSize(width: 1360, height: 860)
     self.contentViewController = flutterViewController
-    self.setFrame(windowFrame, display: true)
+    self.setContentSize(targetSize)
+    self.minSize = NSSize(width: 960, height: 640)
+    self.title = "Rupayan SiteSync"
+    self.tabbingMode = .disallowed
+    self.center()
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 

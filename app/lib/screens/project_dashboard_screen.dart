@@ -1,14 +1,19 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../l10n/app_localizations.dart';
 import '../services/api_client.dart';
+import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
 import '../state/location_provider.dart';
 import '../state/projects_provider.dart';
+import '../state/settings_provider.dart';
 import '../state/unread_tracker_provider.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
+import '../widgets/desktop_sidebar.dart';
 import '../widgets/notifications_inbox_sheet.dart';
 import '../widgets/sync_status_pill.dart';
 import 'attendance_screen.dart';
@@ -38,6 +43,7 @@ class _ProjectDashboardScreenState
     extends ConsumerState<ProjectDashboardScreen> {
   int _currentIndex = 0;
   List<dynamic> _progressImages = [];
+  bool? _sidebarExpandedPreference;
 
   @override
   void initState() {
@@ -94,13 +100,206 @@ class _ProjectDashboardScreenState
     }
   }
 
+  void _cycleThemeMode(ThemeMode current) {
+    final next = switch (current) {
+      ThemeMode.system => ThemeMode.light,
+      ThemeMode.light => ThemeMode.dark,
+      ThemeMode.dark => ThemeMode.system,
+    };
+    ref.read(appSettingsProvider.notifier).setThemeMode(next);
+  }
+
+  Widget _buildProjectSwitcherHeader(
+    BuildContext context, {
+    required String resolvedProjectName,
+    required String? resolvedProjectLocation,
+    required Color accentColor,
+    required List<Map<String, dynamic>> activeProjects,
+  }) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final l = AppLocalizations.of(context)!;
+    final hasOtherProjects = activeProjects.length > 1;
+
+    final titleRow = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            color: accentColor,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            resolvedProjectName,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        if (hasOtherProjects) ...[
+          const SizedBox(width: 4),
+          Icon(
+            Icons.unfold_more_rounded,
+            size: 18,
+            color: cs.onSurfaceVariant,
+          ),
+        ],
+      ],
+    );
+
+    final titleWidget = hasOtherProjects
+        ? PopupMenuButton<String>(
+            tooltip: l.switchAction,
+            onSelected: (pid) {
+              if (pid != widget.projectId) {
+                final target = activeProjects.firstWhere(
+                  (p) => (p['id'] ?? '').toString() == pid,
+                  orElse: () => <String, dynamic>{},
+                );
+                context.go(
+                  '/projects/$pid',
+                  extra: {
+                    'name': target['name'],
+                    'location': target['location'],
+                    'accent_color': target['accent_color'],
+                  },
+                );
+              }
+            },
+            itemBuilder: (_) => activeProjects.map((p) {
+              final pid = (p['id'] ?? '').toString();
+              final pName = (p['name'] ?? l.projectLabel).toString();
+              final pColor = AppTheme.colorFromHex(p['accent_color']);
+              final isCurrent = pid == widget.projectId;
+              return PopupMenuItem<String>(
+                value: pid,
+                child: Row(
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: pColor,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        pName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight:
+                              isCurrent ? FontWeight.w700 : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    if (isCurrent) ...[
+                      const SizedBox(width: 8),
+                      Icon(Icons.check_rounded, size: 16, color: cs.primary),
+                    ],
+                  ],
+                ),
+              );
+            }).toList(),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: AppTheme.secondarySurfaceColor(context),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppTheme.outlineColor(context)),
+              ),
+              child: titleRow,
+            ),
+          )
+        : titleRow;
+
+    return Row(
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go('/projects');
+            }
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.arrow_back_rounded,
+                  size: 16,
+                  color: cs.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  l.navProjects,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Text(
+            '/',
+            style: TextStyle(color: cs.onSurfaceVariant, fontSize: 16),
+          ),
+        ),
+        Flexible(child: titleWidget),
+        if (resolvedProjectLocation != null &&
+            resolvedProjectLocation.isNotEmpty) ...[
+          const SizedBox(width: 12),
+          Flexible(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.location_on_outlined,
+                  size: 14,
+                  color: cs.onSurfaceVariant,
+                ),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    resolvedProjectLocation,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final settings = ref.watch(appSettingsProvider);
     final currentUser = ref.watch(authProvider).currentUser;
     ref.watch(unreadTrackerProvider);
     final isViewer = currentUser == null || currentUser.role.value == 'viewer';
+    final isAdmin = currentUser?.role.isAdmin ?? false;
 
     final projects =
         ref.watch(projectsProvider).asData?.value ??
@@ -116,7 +315,12 @@ class _ProjectDashboardScreenState
     final accentColor = AppTheme.colorFromHex(currentProject['accent_color']);
     final mismatchProject =
         ref.watch(activeGeofenceMismatchProvider(widget.projectId));
-    final isWide = MediaQuery.of(context).size.width >= 640;
+    final width = MediaQuery.of(context).size.width;
+    final isWide = width >= 640;
+    final canToggleExpand = width >= 840;
+    final expanded = canToggleExpand
+        ? (_sidebarExpandedPreference ?? width >= 1040)
+        : false;
     final hideBackOnMobile =
         !isWide &&
         activeProjects.length <= 1 &&
@@ -187,6 +391,195 @@ class _ProjectDashboardScreenState
       _currentIndex = 0;
     }
 
+    final activePage = SmoothTabSwitcher(
+      child: KeyedSubtree(
+        key: ValueKey('${widget.projectId}_$_currentIndex'),
+        child: tabs[_currentIndex].page,
+      ),
+    );
+
+    if (isWide) {
+      final shortcutPrefix = isMacOSDesktop ? '⌘' : 'Ctrl+';
+      final shortcuts = <ShortcutActivator, VoidCallback>{
+        for (int i = 0; i < tabs.length; i++)
+          SingleActivator(
+            LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
+            meta: isMacOSDesktop,
+            control: !isMacOSDesktop,
+          ): () => _onTabChanged(
+            i,
+            isViewer: isViewer,
+            userId: currentUser?.id,
+          ),
+        SingleActivator(
+          LogicalKeyboardKey.comma,
+          meta: isMacOSDesktop,
+          control: !isMacOSDesktop,
+        ): () => context.push('/settings'),
+      };
+
+      final primaryItems = [
+        for (int i = 0; i < tabs.length; i++)
+          DesktopNavItemData(
+            label: tabs[i].label,
+            icon: tabs[i].icon,
+            selectedIcon: tabs[i].selectedIcon,
+            isSelected: i == _currentIndex,
+            unreadCount: tabs[i].unreadCount,
+            shortcutHint: '$shortcutPrefix${i + 1}',
+            onTap: () => _onTabChanged(
+              i,
+              isViewer: isViewer,
+              userId: currentUser?.id,
+            ),
+          ),
+      ];
+
+      final secondaryItems = <DesktopNavItemData>[
+        DesktopNavItemData(
+          label: l.navProjects,
+          icon: Icons.apartment_outlined,
+          selectedIcon: Icons.apartment,
+          isSelected: false,
+          onTap: () => context.go('/projects'),
+        ),
+        if (isAdmin)
+          DesktopNavItemData(
+            label: l.adminConsoleTitle,
+            icon: Icons.admin_panel_settings_outlined,
+            selectedIcon: Icons.admin_panel_settings,
+            isSelected: false,
+            onTap: () => context.push('/super-admin'),
+          ),
+        DesktopNavItemData(
+          label: l.settings,
+          icon: Icons.settings_outlined,
+          selectedIcon: Icons.settings,
+          isSelected: false,
+          shortcutHint: '$shortcutPrefix,',
+          onTap: () => context.push('/settings'),
+        ),
+      ];
+
+      final isDark = theme.brightness == Brightness.dark;
+
+      return CallbackShortcuts(
+        bindings: shortcuts,
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            backgroundColor: theme.scaffoldBackgroundColor,
+            body: Row(
+              children: [
+                DesktopSidebar(
+                  expanded: expanded,
+                  accentColor: accentColor,
+                  onToggleExpand: canToggleExpand
+                      ? () => setState(
+                            () => _sidebarExpandedPreference = !expanded,
+                          )
+                      : null,
+                  header: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.94)
+                              : theme.colorScheme.surface,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: theme.dividerColor.withValues(alpha: 0.6),
+                          ),
+                        ),
+                        child: Image.asset(
+                          'assets/images/rppl.png',
+                          height: 24,
+                          width: 24,
+                          fit: BoxFit.contain,
+                        ),
+                      ),
+                      if (expanded) ...[
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'SiteSync',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                resolvedProjectName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  primaryItems: primaryItems,
+                  secondaryItems: secondaryItems,
+                  userName: currentUser?.name,
+                  userRoleRaw: currentUser?.role.value,
+                  themeMode: settings.themeMode,
+                  onCycleTheme: () => _cycleThemeMode(settings.themeMode),
+                  onLogout: () async =>
+                      ref.read(authProvider.notifier).logout(),
+                ),
+                Expanded(
+                  child: Column(
+                    children: [
+                      AppBar(
+                        automaticallyImplyLeading: false,
+                        titleSpacing: 20,
+                        bottom: PreferredSize(
+                          preferredSize: const Size.fromHeight(4),
+                          child: Container(height: 4, color: accentColor),
+                        ),
+                        title: _buildProjectSwitcherHeader(
+                          context,
+                          resolvedProjectName: resolvedProjectName,
+                          resolvedProjectLocation: resolvedProjectLocation,
+                          accentColor: accentColor,
+                          activeProjects: activeProjects,
+                        ),
+                        actions: [
+                          const SyncStatusPill(),
+                          const SizedBox(width: 6),
+                          const NotificationsBellButton(),
+                          IconButton(
+                            icon: const Icon(Icons.settings_outlined),
+                            tooltip: l.settingsTitle,
+                            onPressed: () => context.push('/settings'),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                      ),
+                      if (mismatchProject != null)
+                        _buildGeofenceBanner(context, l, mismatchProject),
+                      Expanded(child: activePage),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
@@ -242,123 +635,82 @@ class _ProjectDashboardScreenState
       body: Column(
         children: [
           if (mismatchProject != null)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              decoration: BoxDecoration(
-                color: AppTheme.statusWarning(context).withValues(alpha: 0.12),
-                border: Border(
-                  bottom: BorderSide(color: AppTheme.outlineColor(context)),
+            _buildGeofenceBanner(context, l, mismatchProject),
+          Expanded(child: activePage),
+        ],
+      ),
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: theme.dividerColor, width: 1),
+          ),
+        ),
+        child: NavigationBar(
+          selectedIndex: _currentIndex,
+          onDestinationSelected: (idx) => _onTabChanged(
+            idx,
+            isViewer: isViewer,
+            userId: currentUser?.id,
+          ),
+          destinations: tabs
+              .map(
+                (tab) => NavigationDestination(
+                  icon: _NavTabIcon(
+                    icon: tab.icon,
+                    unreadCount: tab.unreadCount,
+                  ),
+                  selectedIcon: _NavTabIcon(
+                    icon: tab.selectedIcon,
+                    unreadCount: tab.unreadCount,
+                  ),
+                  label: tab.label,
                 ),
+              )
+              .toList(),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGeofenceBanner(
+    BuildContext context,
+    AppLocalizations l,
+    Map<String, dynamic> mismatchProject,
+  ) {
+    final theme = Theme.of(context);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppTheme.statusWarning(context).withValues(alpha: 0.12),
+        border: Border(
+          bottom: BorderSide(color: AppTheme.outlineColor(context)),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.location_on_outlined,
+            color: AppTheme.statusWarning(context),
+            size: 20,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              l.geofenceSwitchPrompt(
+                (mismatchProject['name'] ?? l.projectLabel).toString(),
               ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.location_on_outlined,
-                    color: AppTheme.statusWarning(context),
-                    size: 20,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      l.geofenceSwitchPrompt(
-                        (mismatchProject['name'] ?? l.projectLabel).toString(),
-                      ),
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () =>
-                        context.go('/projects/${mismatchProject['id']}'),
-                    child: Text(l.switchAction),
-                  ),
-                ],
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w500,
               ),
             ),
-          Expanded(
-            child: isWide
-                ? Row(
-                    children: [
-                      NavigationRail(
-                        selectedIndex: _currentIndex,
-                        onDestinationSelected: (idx) => _onTabChanged(
-                          idx,
-                          isViewer: isViewer,
-                          userId: currentUser?.id,
-                        ),
-                        labelType: NavigationRailLabelType.all,
-                        backgroundColor: theme.colorScheme.surface,
-                        indicatorColor: theme.colorScheme.primary
-                            .withValues(alpha: 0.12),
-                        selectedIconTheme:
-                            IconThemeData(color: theme.colorScheme.primary),
-                        selectedLabelTextStyle:
-                            theme.textTheme.labelMedium?.copyWith(
-                          color: theme.colorScheme.primary,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        unselectedIconTheme: IconThemeData(
-                          color: theme.textTheme.bodySmall?.color,
-                        ),
-                        unselectedLabelTextStyle: theme.textTheme.labelMedium,
-                        destinations: tabs
-                            .map(
-                              (tab) => NavigationRailDestination(
-                                icon: _NavTabIcon(
-                                  icon: tab.icon,
-                                  unreadCount: tab.unreadCount,
-                                ),
-                                selectedIcon: _NavTabIcon(
-                                  icon: tab.selectedIcon,
-                                  unreadCount: tab.unreadCount,
-                                ),
-                                label: Text(tab.label),
-                              ),
-                            )
-                            .toList(),
-                      ),
-                      const VerticalDivider(thickness: 1, width: 1),
-                      Expanded(child: tabs[_currentIndex].page),
-                    ],
-                  )
-                : tabs[_currentIndex].page,
+          ),
+          TextButton(
+            onPressed: () => context.go('/projects/${mismatchProject['id']}'),
+            child: Text(l.switchAction),
           ),
         ],
       ),
-      bottomNavigationBar: isWide
-          ? null
-          : Container(
-              decoration: BoxDecoration(
-                border: Border(
-                  top: BorderSide(color: theme.dividerColor, width: 1),
-                ),
-              ),
-              child: NavigationBar(
-                selectedIndex: _currentIndex,
-                onDestinationSelected: (idx) => _onTabChanged(
-                  idx,
-                  isViewer: isViewer,
-                  userId: currentUser?.id,
-                ),
-                destinations: tabs
-                    .map(
-                      (tab) => NavigationDestination(
-                        icon: _NavTabIcon(
-                          icon: tab.icon,
-                          unreadCount: tab.unreadCount,
-                        ),
-                        selectedIcon: _NavTabIcon(
-                          icon: tab.selectedIcon,
-                          unreadCount: tab.unreadCount,
-                        ),
-                        label: tab.label,
-                      ),
-                    )
-                    .toList(),
-              ),
-            ),
     );
   }
 }

@@ -14,6 +14,18 @@ bool get isWindowsDesktop {
   return defaultTargetPlatform == TargetPlatform.windows;
 }
 
+bool get isMacOSDesktop {
+  if (kIsWeb) return false;
+  return defaultTargetPlatform == TargetPlatform.macOS;
+}
+
+bool get isDesktopPlatform {
+  if (kIsWeb) return false;
+  return defaultTargetPlatform == TargetPlatform.windows ||
+      defaultTargetPlatform == TargetPlatform.macOS ||
+      defaultTargetPlatform == TargetPlatform.linux;
+}
+
 bool get usesPasswordAuth => isApplePlatform || isWindowsDesktop;
 
 /// Turns any error thrown by the app (Dio, Firebase Auth, or a generic

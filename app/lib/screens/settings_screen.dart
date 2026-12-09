@@ -8,6 +8,7 @@ import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
 import '../state/settings_provider.dart';
 import '../state/windows_update_provider.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_card.dart';
 
@@ -364,85 +365,85 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               final isSelected = settings.textScalePreset == preset;
               return Padding(
                 padding: const EdgeInsets.only(bottom: 10),
-                child: Material(
-                  color: isSelected
-                      ? colorScheme.primary.withValues(alpha: 0.08)
-                      : AppTheme.secondarySurfaceColor(context),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    side: BorderSide(
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: AnimatedContainer(
+                    duration: AppMotion.resolve(context, AppMotion.fast),
+                    curve: AppMotion.decelerate,
+                    decoration: BoxDecoration(
                       color: isSelected
-                          ? colorScheme.primary
-                          : AppTheme.outlineColor(context),
-                      width: isSelected ? 1.5 : 1,
-                    ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => notifier.setTextScalePreset(preset),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
+                          ? colorScheme.primary.withValues(alpha: 0.08)
+                          : AppTheme.secondarySurfaceColor(context),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isSelected
+                            ? colorScheme.primary
+                            : AppTheme.outlineColor(context),
+                        width: isSelected ? 1.5 : 1,
                       ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            isSelected
-                                ? Icons.radio_button_checked
-                                : Icons.radio_button_unchecked,
-                            color: isSelected
-                                ? colorScheme.primary
-                                : theme.textTheme.bodySmall?.color,
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        onTap: () => notifier.setTextScalePreset(preset),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '${_presetLabel(preset, l)} (${(preset.scale * 100).round()}%)',
-                                  style: theme.textTheme.titleMedium,
+                          child: Row(
+                            children: [
+                              Icon(
+                                isSelected
+                                    ? Icons.radio_button_checked
+                                    : Icons.radio_button_unchecked,
+                                color: isSelected
+                                    ? colorScheme.primary
+                                    : theme.textTheme.bodySmall?.color,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${_presetLabel(preset, l)} (${(preset.scale * 100).round()}%)',
+                                      style: theme.textTheme.titleMedium,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      _presetDesc(preset, l),
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  _presetDesc(preset, l),
-                                  style: theme.textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               );
             }),
-            const SizedBox(height: 4),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: AppTheme.secondarySurfaceColor(context),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    l.preview,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: colorScheme.primary,
-                      fontWeight: FontWeight.w600,
-                    ),
+            const Divider(height: 20),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l.preview,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colorScheme.primary,
+                    fontWeight: FontWeight.w600,
                   ),
-                  const SizedBox(height: 6),
-                  Text(l.previewHeading, style: theme.textTheme.titleMedium),
-                  const SizedBox(height: 2),
-                  Text(l.previewBody, style: theme.textTheme.bodySmall),
-                ],
-              ),
+                ),
+                const SizedBox(height: 6),
+                Text(l.previewHeading, style: theme.textTheme.titleMedium),
+                const SizedBox(height: 2),
+                Text(l.previewBody, style: theme.textTheme.bodySmall),
+              ],
             ),
           ],
         ),
@@ -565,49 +566,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 14),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppTheme.secondarySurfaceColor(context),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    l.currentVersionLabel(installedVersion),
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: theme.textTheme.bodySmall?.color,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    statusMessage,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: updateState.phase == WindowsUpdatePhase.error
-                          ? AppTheme.statusDanger(context)
-                          : null,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  if (updateState.phase == WindowsUpdatePhase.downloading ||
-                      updateState.phase == WindowsUpdatePhase.verifying) ...[
-                    const SizedBox(height: 8),
-                    LinearProgressIndicator(
-                      value: updateState.phase ==
-                                  WindowsUpdatePhase.downloading &&
-                              updateState.downloadProgress > 0
-                          ? updateState.downloadProgress
-                          : null,
-                      minHeight: 4,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ],
-                ],
+            const Divider(height: 24),
+            Text(
+              l.currentVersionLabel(installedVersion),
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.textTheme.bodySmall?.color,
               ),
             ),
+            const SizedBox(height: 4),
+            Text(
+              statusMessage,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: updateState.phase == WindowsUpdatePhase.error
+                    ? AppTheme.statusDanger(context)
+                    : null,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            if (updateState.phase == WindowsUpdatePhase.downloading ||
+                updateState.phase == WindowsUpdatePhase.verifying) ...[
+              const SizedBox(height: 8),
+              LinearProgressIndicator(
+                value: updateState.phase == WindowsUpdatePhase.downloading &&
+                        updateState.downloadProgress > 0
+                    ? updateState.downloadProgress
+                    : null,
+                minHeight: 4,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ],
             const SizedBox(height: 12),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
@@ -650,9 +637,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         top: false,
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 920),
+            constraints: const BoxConstraints(maxWidth: 1040),
             child: ListView(
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.all(
+                MediaQuery.sizeOf(context).width >= 640 ? 24 : 16,
+              ),
               children: [
                 if (isAdmin) ...[
                   buildAdminCard(),

@@ -7,8 +7,10 @@ import '../l10n/app_localizations.dart';
 import '../services/api_client.dart';
 import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
 import '../widgets/ai_milestone_generator_sheet.dart';
+import '../widgets/app_card.dart';
 import '../widgets/app_text_field.dart';
 import '../widgets/assignee_selector.dart';
 import '../widgets/audio_read_aloud_button.dart';
@@ -918,44 +920,53 @@ class _TasksTabState extends ConsumerState<TasksTab> {
           ),
 
           Expanded(
-            child: filtered.isEmpty
-                ? RefreshIndicator(
-                    onRefresh: _refreshData,
-                    child: ListView(
-                      children: [
-                        const SizedBox(height: 80),
-                        Center(
-                          child: Column(
-                            children: [
-                              Icon(
-                                Icons.assignment_outlined,
-                                size: 48,
-                                color: cs.onSurfaceVariant,
-                              ),
-                              const SizedBox(height: 12),
-                              Text(
-                                _projectTasks.isEmpty
-                                    ? l.noTasksYet
-                                    : l.noMatchingTasks,
-                                style: Theme.of(context).textTheme.bodyLarge,
-                              ),
-                              if (canEdit && _projectTasks.isEmpty) ...[
-                                const SizedBox(height: 16),
-                                FilledButton.icon(
-                                  onPressed: () => _openCreateTask(),
-                                  icon: const Icon(Icons.add_rounded),
-                                  label: Text(l.addTaskBtn),
+            child: SmoothTabSwitcher(
+              child: filtered.isEmpty
+                  ? RefreshIndicator(
+                      key: ValueKey('empty_${_isBoardView}_$_selectedStatusFilter'),
+                      onRefresh: _refreshData,
+                      child: ListView(
+                        children: [
+                          const SizedBox(height: 80),
+                          Center(
+                            child: Column(
+                              children: [
+                                Icon(
+                                  Icons.assignment_outlined,
+                                  size: 48,
+                                  color: cs.onSurfaceVariant,
                                 ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  _projectTasks.isEmpty
+                                      ? l.noTasksYet
+                                      : l.noMatchingTasks,
+                                  style: Theme.of(context).textTheme.bodyLarge,
+                                ),
+                                if (canEdit && _projectTasks.isEmpty) ...[
+                                  const SizedBox(height: 16),
+                                  FilledButton.icon(
+                                    onPressed: () => _openCreateTask(),
+                                    icon: const Icon(Icons.add_rounded),
+                                    label: Text(l.addTaskBtn),
+                                  ),
+                                ],
                               ],
-                            ],
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
+                    )
+                  : _isBoardView
+                  ? KeyedSubtree(
+                      key: const ValueKey('board_view'),
+                      child: _buildBoardView(filtered, canEdit, isWide),
+                    )
+                  : KeyedSubtree(
+                      key: const ValueKey('checklist_view'),
+                      child: _buildChecklistView(filtered, canEdit, isAdmin),
                     ),
-                  )
-                : _isBoardView
-                ? _buildBoardView(filtered, canEdit, isWide)
-                : _buildChecklistView(filtered, canEdit, isAdmin),
+            ),
           ),
         ],
       ),
@@ -997,54 +1008,60 @@ class _TasksTabState extends ConsumerState<TasksTab> {
 
     return RefreshIndicator(
       onRefresh: _refreshData,
-      child: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-        itemCount: nonEmptyKeys.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 12),
-        itemBuilder: (context, index) {
-          final groupTitle = nonEmptyKeys[index];
-          final groupTasks = grouped[groupTitle]!;
-          final doneInGroup = groupTasks
-              .where((t) => t['status'] == 'completed')
-              .length;
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1080),
+          child: ListView.separated(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+            itemCount: nonEmptyKeys.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 12),
+            itemBuilder: (context, index) {
+              final groupTitle = nonEmptyKeys[index];
+              final groupTasks = grouped[groupTitle]!;
+              final doneInGroup = groupTasks
+                  .where((t) => t['status'] == 'completed')
+                  .length;
 
-          return Container(
-            decoration: AppTheme.cardDecoration(context),
-            child: Theme(
-              data: Theme.of(
-                context,
-              ).copyWith(dividerColor: Colors.transparent),
-              child: ExpansionTile(
-                initiallyExpanded: true,
-                title: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        groupTitle,
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
+              return AppCard(
+                padding: EdgeInsets.zero,
+                child: Theme(
+                  data: Theme.of(
+                    context,
+                  ).copyWith(dividerColor: Colors.transparent),
+                  child: ExpansionTile(
+                    initiallyExpanded: true,
+                    title: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            groupTitle,
+                            style: Theme.of(context).textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
                         ),
-                      ),
-                    ),
-                    Text(
-                      '$doneInGroup/${groupTasks.length}',
-                      style: AppTheme.tabular(
-                        TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: cs.onSurfaceVariant,
+                        Text(
+                          '$doneInGroup/${groupTasks.length}',
+                          style: AppTheme.tabular(
+                            TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
-                  ],
+                    children: groupTasks
+                        .map(
+                          (task) => _buildChecklistTile(task, canEdit, isAdmin),
+                        )
+                        .toList(),
+                  ),
                 ),
-                children: groupTasks
-                    .map((task) => _buildChecklistTile(task, canEdit, isAdmin))
-                    .toList(),
-              ),
-            ),
-          );
-        },
+              );
+            },
+          ),
+        ),
       ),
     );
   }
@@ -1264,7 +1281,9 @@ class _TasksTabState extends ConsumerState<TasksTab> {
           _updateTaskStatus(details.data, statusKey),
       builder: (context, candidates, _) {
         final isHovered = candidates.isNotEmpty;
-        return Container(
+        return AnimatedContainer(
+          duration: AppMotion.resolve(context, AppMotion.fast),
+          curve: AppMotion.decelerate,
           width: width,
           decoration: AppTheme.cardDecoration(
             context,
@@ -1321,13 +1340,23 @@ class _TasksTabState extends ConsumerState<TasksTab> {
                     final task = tasks[idx];
                     final card = _buildBoardCard(task, statusKey, canEdit);
                     if (!canEdit) return card;
+                    final feedback = Material(
+                      elevation: 6,
+                      borderRadius: BorderRadius.circular(12),
+                      child: SizedBox(width: width - 20, child: card),
+                    );
+                    if (isDesktopPlatform) {
+                      return Draggable<Map<String, dynamic>>(
+                        data: task,
+                        feedback: feedback,
+                        childWhenDragging: Opacity(opacity: 0.4, child: card),
+                        child: card,
+                      );
+                    }
                     return LongPressDraggable<Map<String, dynamic>>(
                       data: task,
-                      feedback: Material(
-                        elevation: 4,
-                        borderRadius: BorderRadius.circular(12),
-                        child: SizedBox(width: width - 20, child: card),
-                      ),
+                      feedback: feedback,
+                      childWhenDragging: Opacity(opacity: 0.4, child: card),
                       child: card,
                     );
                   },
@@ -1350,72 +1379,64 @@ class _TasksTabState extends ConsumerState<TasksTab> {
     final title = (task['title'] ?? l.untitled).toString();
     final location = TaskViewHelpers.locationLabel(context, task);
 
-    return Material(
-      color: cs.surface,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        onTap: () => _openTaskDetail(task),
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: AppTheme.cardDecoration(context),
-          child: Column(
+    return AppCard(
+      padding: const EdgeInsets.all(12),
+      onTap: () => _openTaskDetail(task),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Text(
-                      title,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
-                      ),
-                    ),
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
                   ),
-                  AudioReadAloudButton(
-                    text: title,
-                    translations: task['translations'] is Map
-                        ? Map<String, dynamic>.from(task['translations'] as Map)
-                        : null,
-                    iconSize: 18,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                location,
-                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-              ),
-              const SizedBox(height: 4),
-              TaskDependencyBadge(task: task, allTasks: _projectTasks),
-              if (canEdit) ...[
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    if (statusKey != 'todo')
-                      ActionChip(
-                        label: Text(l.statusPending),
-                        onPressed: () => _updateTaskStatus(task, 'todo'),
-                      ),
-                    if (statusKey != 'in_progress')
-                      ActionChip(
-                        label: Text(l.statusInProgress),
-                        onPressed: () => _updateTaskStatus(task, 'in_progress'),
-                      ),
-                    if (statusKey != 'completed')
-                      ActionChip(
-                        label: Text(l.statusCompleted),
-                        onPressed: () => _updateTaskStatus(task, 'completed'),
-                      ),
-                  ],
                 ),
-              ],
+              ),
+              AudioReadAloudButton(
+                text: title,
+                translations: task['translations'] is Map
+                    ? Map<String, dynamic>.from(task['translations'] as Map)
+                    : null,
+                iconSize: 18,
+              ),
             ],
           ),
-        ),
+          const SizedBox(height: 4),
+          Text(
+            location,
+            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+          ),
+          const SizedBox(height: 4),
+          TaskDependencyBadge(task: task, allTasks: _projectTasks),
+          if (canEdit) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              children: [
+                if (statusKey != 'todo')
+                  ActionChip(
+                    label: Text(l.statusPending),
+                    onPressed: () => _updateTaskStatus(task, 'todo'),
+                  ),
+                if (statusKey != 'in_progress')
+                  ActionChip(
+                    label: Text(l.statusInProgress),
+                    onPressed: () => _updateTaskStatus(task, 'in_progress'),
+                  ),
+                if (statusKey != 'completed')
+                  ActionChip(
+                    label: Text(l.statusCompleted),
+                    onPressed: () => _updateTaskStatus(task, 'completed'),
+                  ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }

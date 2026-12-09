@@ -219,23 +219,28 @@ final routerProvider = Provider<GoRouter>((ref) {
         routes: [
           GoRoute(
             path: '/projects',
-            builder: (context, state) =>
-                const _AuthGuard(child: ProjectsScreen()),
+            pageBuilder: (context, state) => const NoTransitionPage(
+              child: _AuthGuard(child: ProjectsScreen()),
+            ),
           ),
           GoRoute(
             path: '/my-tasks',
-            builder: (context, state) => _AuthGuard(
-              child: MyTasksScreen(
-                initialTaskId: state.uri.queryParameters['taskId'],
-                initialProjectId: state.uri.queryParameters['projectId'],
+            pageBuilder: (context, state) => NoTransitionPage(
+              child: _AuthGuard(
+                child: MyTasksScreen(
+                  initialTaskId: state.uri.queryParameters['taskId'],
+                  initialProjectId: state.uri.queryParameters['projectId'],
+                ),
               ),
             ),
           ),
           GoRoute(
             path: '/dashboard',
-            builder: (context, state) => _AuthGuard(
-              allowRole: (u) => u.role.canEdit,
-              child: const DashboardScreen(),
+            pageBuilder: (context, state) => NoTransitionPage(
+              child: _AuthGuard(
+                allowRole: (u) => u.role.canEdit,
+                child: const DashboardScreen(),
+              ),
             ),
             redirect: (context, state) {
               final auth = ref.read(authProvider);
@@ -247,8 +252,9 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/assistant',
-            builder: (context, state) =>
-                const _AuthGuard(child: AssistantScreen()),
+            pageBuilder: (context, state) => const NoTransitionPage(
+              child: _AuthGuard(child: AssistantScreen()),
+            ),
           ),
         ],
       ),
@@ -277,8 +283,10 @@ final routerProvider = Provider<GoRouter>((ref) {
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (!isWindowsDesktop) {
+  if (!isDesktopPlatform) {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+  if (!isWindowsDesktop) {
     try {
       await Firebase.initializeApp(
         options: DefaultFirebaseOptions.currentPlatform,
@@ -343,13 +351,13 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
 
     // Calculate physical top status bar and bottom navigation bar insets.
     final rawTopInset = mediaQuery.padding.top;
-    final topInset = isWindowsDesktop ? 0.0 : rawTopInset;
+    final topInset = isDesktopPlatform ? 0.0 : rawTopInset;
     final showOpaqueTopBar = topInset > 0;
 
     final rawBottomInset = mediaQuery.viewPadding.bottom;
     final isKeyboardOpen = mediaQuery.viewInsets.bottom > 0;
     final bottomInset =
-        (isKeyboardOpen || isWindowsDesktop) ? 0.0 : rawBottomInset;
+        (isKeyboardOpen || isDesktopPlatform) ? 0.0 : rawBottomInset;
     final showOpaqueBottomBar = bottomInset > 0;
 
     // Properly calculate available fitted screen height so screens scale and fit
@@ -506,7 +514,7 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
           ref.read(windowsUpdateProvider.notifier).checkOnStartup();
         }
       });
-    } else {
+    } else if (!isDesktopPlatform && !kIsWeb) {
       _initShareListener();
     }
   }
@@ -581,7 +589,7 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
     if (authState.isLoading) {
       return MaterialApp(
         key: ValueKey('app-${settings.locale.languageCode}'),
-        title: 'Rupayan',
+        title: 'Rupayan SiteSync',
         theme: AppTheme.lightTheme,
         darkTheme: AppTheme.darkTheme,
         themeMode: settings.themeMode,

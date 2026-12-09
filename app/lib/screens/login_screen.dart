@@ -236,7 +236,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final showPasswordAuth = usesPasswordAuth;
     final isWide = MediaQuery.of(context).size.width >= 640;
 
-    if (isWide || isWindowsDesktop) {
+    if (isWide || isDesktopPlatform) {
       return DesktopAuthShell(
         logoAsset: 'assets/images/rppl.png',
         title: l.welcomeBack,
@@ -244,7 +244,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         form: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: showPasswordAuth
-              ? _buildEmailPasswordFlow(l, showForgotPassword: !isWindowsDesktop)
+              ? _buildEmailPasswordFlow(l, showForgotPassword: !isDesktopPlatform)
               : _buildPhoneOTPFlow(l),
         ),
         footer: showPasswordAuth

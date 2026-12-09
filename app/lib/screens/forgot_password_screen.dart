@@ -9,6 +9,7 @@ import '../services/platform_utils.dart';
 import '../widgets/app_button.dart';
 import '../widgets/app_card.dart';
 import '../widgets/app_text_field.dart';
+import '../widgets/desktop_auth_shell.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -229,6 +230,33 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         : _step == 2
         ? l.otpSentPrompt(_phoneController.text.trim())
         : l.choosePasswordPrompt;
+    final isWide = MediaQuery.of(context).size.width >= 640;
+
+    if (isWide || isDesktopPlatform) {
+      return DesktopAuthShell(
+        logoAsset: 'assets/images/rppl.png',
+        title: heading,
+        subtitle: subtitle,
+        leadingAction: TextButton.icon(
+          onPressed: () => context.go('/login'),
+          icon: const Icon(Icons.arrow_back_rounded, size: 18),
+          label: Text(l.logIn),
+        ),
+        form: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_step == 1) ..._buildPhoneStep(l),
+            if (_step == 2) ..._buildOtpStep(l),
+            if (_step == 3) ..._buildPasswordStep(l),
+          ],
+        ),
+        footer: Text(
+          l.recaptchaNotice,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodySmall,
+        ),
+      );
+    }
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,

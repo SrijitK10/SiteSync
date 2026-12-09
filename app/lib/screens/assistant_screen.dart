@@ -5,7 +5,9 @@ import '../l10n/app_localizations.dart';
 import '../models/assistant_message.dart';
 import '../state/assistant_provider.dart';
 import '../state/auth_provider.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_card.dart';
 import '../widgets/audio_read_aloud_button.dart';
 import '../widgets/voice_hold_to_speak_button.dart';
 
@@ -121,19 +123,29 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen>
         child: Column(
           children: [
             Expanded(
-              child: state.isLoading && state.myMessages.isEmpty
-                  ? const Center(child: CircularProgressIndicator())
-                  : state.myMessages.isEmpty
-                      ? _buildEmptyState(l, cs)
-                      : ListView.separated(
-                          controller: _scrollController,
-                          reverse: true,
-                          padding: const EdgeInsets.all(16),
-                          itemCount: state.myMessages.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 12),
-                          itemBuilder: (_, idx) =>
-                              _buildMessageTurn(state.myMessages[idx]),
-                        ),
+              child: SmoothTabSwitcher(
+                child: state.isLoading && state.myMessages.isEmpty
+                    ? const Center(
+                        key: ValueKey('loading'),
+                        child: CircularProgressIndicator(),
+                      )
+                    : state.myMessages.isEmpty
+                        ? KeyedSubtree(
+                            key: const ValueKey('empty'),
+                            child: _buildEmptyState(l, cs),
+                          )
+                        : ListView.separated(
+                            key: const ValueKey('messages'),
+                            controller: _scrollController,
+                            reverse: true,
+                            padding: const EdgeInsets.all(16),
+                            itemCount: state.myMessages.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 12),
+                            itemBuilder: (_, idx) =>
+                                _buildMessageTurn(state.myMessages[idx]),
+                          ),
+              ),
             ),
             if (state.isSending)
               const LinearProgressIndicator(minHeight: 2),
@@ -200,37 +212,32 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen>
           ...examples.map(
             (prompt) => Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: InkWell(
+              child: AppCard(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
                 onTap: () => _sendMessage(prompt),
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  decoration: AppTheme.cardDecoration(context),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.chat_bubble_outline_rounded,
-                        size: 18,
-                        color: cs.primary,
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.chat_bubble_outline_rounded,
+                      size: 18,
+                      color: cs.primary,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        prompt,
+                        style: const TextStyle(fontWeight: FontWeight.w500),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          prompt,
-                          style: const TextStyle(fontWeight: FontWeight.w500),
-                        ),
-                      ),
-                      Icon(
-                        Icons.arrow_forward_rounded,
-                        size: 18,
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ],
-                  ),
+                    ),
+                    Icon(
+                      Icons.arrow_forward_rounded,
+                      size: 18,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -511,9 +518,8 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen>
                           final msg = state.supervisionMessages[idx];
                           final timeStr = DateFormat('dd MMM · h:mm a')
                               .format(msg.createdAt.toLocal());
-                          return Container(
+                          return AppCard(
                             padding: const EdgeInsets.all(14),
-                            decoration: AppTheme.cardDecoration(context),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [

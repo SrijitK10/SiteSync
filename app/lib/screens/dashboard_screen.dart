@@ -13,12 +13,13 @@ import '../services/file_export.dart';
 import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
 import '../state/projects_provider.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_card.dart';
 import '../widgets/app_text_field.dart';
 import '../widgets/notifications_inbox_sheet.dart';
 import '../widgets/task_reminders_sheet.dart';
 import 'flat_tasks_screen.dart';
-import 'project_dashboard_screen.dart';
 
 class _ActivityItem {
   final String title;
@@ -599,11 +600,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             )
           : Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1040),
+                constraints: const BoxConstraints(maxWidth: 1200),
                 child: RefreshIndicator(
                   onRefresh: _fetchData,
                   child: ListView(
-                    padding: const EdgeInsets.all(16),
+                    padding: EdgeInsets.all(isWide ? 24 : 16),
                     children: [
                       if (isAdmin) ...[
                         _buildSummaryStrip(l, cs),
@@ -616,16 +617,61 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                           _buildDigestBanner(l, cs),
                           const SizedBox(height: 16),
                         ],
-                        _buildApprovalsSection(l, cs),
-                        const SizedBox(height: 20),
-                        _buildProjectHealthSection(l, cs, isWide),
-                        const SizedBox(height: 20),
-                        if (_milestoneCalendar.isNotEmpty) ...[
-                          _buildMilestonesSection(l, cs),
-                          const SizedBox(height: 20),
-                        ],
                       ],
-                      _buildRecentActivitySection(l, cs),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          if (isAdmin && constraints.maxWidth >= 900) {
+                            return Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  flex: 7,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      _buildApprovalsSection(l, cs),
+                                      const SizedBox(height: 20),
+                                      _buildProjectHealthSection(l, cs, isWide),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 20),
+                                Expanded(
+                                  flex: 5,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      if (_milestoneCalendar.isNotEmpty) ...[
+                                        _buildMilestonesSection(l, cs),
+                                        const SizedBox(height: 20),
+                                      ],
+                                      _buildRecentActivitySection(l, cs),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            );
+                          }
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (isAdmin) ...[
+                                _buildApprovalsSection(l, cs),
+                                const SizedBox(height: 20),
+                                _buildProjectHealthSection(l, cs, isWide),
+                                const SizedBox(height: 20),
+                                if (_milestoneCalendar.isNotEmpty) ...[
+                                  _buildMilestonesSection(l, cs),
+                                  const SizedBox(height: 20),
+                                ],
+                              ],
+                              _buildRecentActivitySection(l, cs),
+                            ],
+                          );
+                        },
+                      ),
                     ],
                   ),
                 ),
@@ -654,11 +700,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         l.sitesCountLabel(int.tryParse(activeSites) ?? 0),
         activeSites,
         cs.primary,
+        Icons.apartment_rounded,
       ),
       (
         l.workersTodayLabel(int.tryParse(workersToday) ?? 0),
         workersToday,
         AppTheme.statusSuccess(context),
+        Icons.groups_rounded,
       ),
       (
         l.pendingOrdersLabel(int.tryParse(pendingApprovals) ?? 0),
@@ -666,50 +714,75 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         _approvalInbox.isNotEmpty
             ? AppTheme.statusWarning(context)
             : cs.onSurfaceVariant,
+        Icons.pending_actions_rounded,
       ),
     ];
 
-    return Row(
-      children: [
-        for (int i = 0; i < items.length; i++) ...[
-          if (i > 0) const SizedBox(width: 10),
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.all(12),
-              decoration: AppTheme.cardDecoration(context),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    items[i].$2,
-                    style: AppTheme.tabular(
-                      Theme.of(context).textTheme.headlineSmall!.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: items[i].$3,
+    return AppCard(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: IntrinsicHeight(
+        child: Row(
+          children: [
+            for (int i = 0; i < items.length; i++) ...[
+              if (i > 0)
+                VerticalDivider(
+                  width: 24,
+                  thickness: 1,
+                  color: AppTheme.outlineColor(context),
+                ),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: items[i].$3.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      child: Icon(items[i].$4, size: 18, color: items[i].$3),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            items[i].$2,
+                            style: AppTheme.tabular(
+                              Theme.of(context).textTheme.titleLarge!.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: items[i].$3,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            items[i].$1,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    items[i].$1,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ),
-        ],
-      ],
+            ],
+          ],
+        ),
+      ),
     );
   }
 
   Widget _buildDigestBanner(AppLocalizations l, ColorScheme cs) {
     final summary = (_latestDailyDigest!['summary'] ?? '').toString().trim();
-    return Container(
+    return AppCard(
       padding: const EdgeInsets.all(14),
-      decoration: AppTheme.cardDecoration(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -746,17 +819,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ),
         const SizedBox(height: 10),
         if (_approvalInbox.isEmpty)
-          Container(
-            width: double.infinity,
+          AppCard(
             padding: const EdgeInsets.all(16),
-            decoration: AppTheme.cardDecoration(context),
             child: Text(
               l.noApprovalsTitle,
               style: TextStyle(color: cs.onSurfaceVariant),
             ),
           )
         else
-          ..._approvalInbox.map((item) {
+          ..._approvalInbox.asMap().entries.map((entry) {
+            final idx = entry.key;
+            final item = entry.value;
             final type = (item['type'] ?? '').toString();
             final title = (item['title'] ?? '').toString();
             final subtitle = (item['subtitle'] ?? '').toString();
@@ -764,87 +837,89 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: AppTheme.cardDecoration(context),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      projectName,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 15,
-                      ),
-                    ),
-                    if (subtitle.isNotEmpty) ...[
-                      const SizedBox(height: 4),
+              child: StaggeredEntrance(
+                index: idx,
+                child: AppCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Text(
-                        subtitle,
+                        projectName,
                         style: TextStyle(
-                          fontSize: 13,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
                           color: cs.onSurfaceVariant,
                         ),
                       ),
-                    ],
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        if (type == 'material_request') ...[
-                          FilledButton(
-                            style: FilledButton.styleFrom(
-                              minimumSize: const Size(0, 42),
-                            ),
-                            onPressed: () => _approveMaterialRequest(item),
-                            child: Text(l.approveAndPoBtn),
+                      const SizedBox(height: 2),
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                        ),
+                      ),
+                      if (subtitle.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          subtitle,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: cs.onSurfaceVariant,
                           ),
-                          OutlinedButton(
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: const Size(0, 42),
-                              foregroundColor: cs.error,
-                            ),
-                            onPressed: () => _showRejectDialog(item),
-                            child: Text(l.rejectBtn),
-                          ),
-                        ] else if (type == 'task_blocker') ...[
-                          FilledButton(
-                            style: FilledButton.styleFrom(
-                              minimumSize: const Size(0, 42),
-                            ),
-                            onPressed: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => FlatTasksScreen(
-                                    projectId: (item['project_id'] ?? '')
-                                        .toString(),
-                                    flatId: (item['data']?['flat_id'] ?? '')
-                                        .toString(),
-                                    flatNumber:
-                                        (item['data']?['flat']?['flat_number'] ??
-                                                '-')
-                                            .toString(),
-                                  ),
-                                ),
-                              );
-                            },
-                            child: Text(l.resolveOnSiteBtn),
-                          ),
-                        ],
+                        ),
                       ],
-                    ),
-                  ],
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          if (type == 'material_request') ...[
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size(0, 42),
+                              ),
+                              onPressed: () => _approveMaterialRequest(item),
+                              child: Text(l.approveAndPoBtn),
+                            ),
+                            OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 42),
+                                foregroundColor: cs.error,
+                              ),
+                              onPressed: () => _showRejectDialog(item),
+                              child: Text(l.rejectBtn),
+                            ),
+                          ] else if (type == 'task_blocker') ...[
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size(0, 42),
+                              ),
+                              onPressed: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => FlatTasksScreen(
+                                      projectId: (item['project_id'] ?? '')
+                                          .toString(),
+                                      flatId: (item['data']?['flat_id'] ?? '')
+                                          .toString(),
+                                      flatNumber:
+                                          (item['data']?['flat']?['flat_number'] ??
+                                                  '-')
+                                              .toString(),
+                                    ),
+                                  ),
+                                );
+                              },
+                              child: Text(l.resolveOnSiteBtn),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             );
@@ -872,7 +947,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         const SizedBox(height: 10),
         LayoutBuilder(
           builder: (context, constraints) {
-            final crossCount = constraints.maxWidth >= 720 ? 2 : 1;
+            final crossCount = constraints.maxWidth >= 540 ? 2 : 1;
             final cardWidth = crossCount == 2
                 ? (constraints.maxWidth - 12) / 2
                 : constraints.maxWidth;
@@ -880,7 +955,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             return Wrap(
               spacing: 12,
               runSpacing: 12,
-              children: _projectCards.map((proj) {
+              children: _projectCards.asMap().entries.map((entry) {
+                final idx = entry.key;
+                final proj = entry.value;
                 final pid = (proj['project_id'] ?? proj['id'] ?? '').toString();
                 final name = (proj['project_name'] ?? proj['name'] ?? '')
                     .toString();
@@ -903,86 +980,67 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
                 return SizedBox(
                   width: cardWidth,
-                  child: Material(
-                    color: cs.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    child: InkWell(
+                  child: StaggeredEntrance(
+                    index: idx,
+                    child: AppCard(
+                      padding: const EdgeInsets.all(14),
+                      accentBandColor: accent,
+                      accentBandSide: AppCardAccentSide.top,
                       onTap: pid.isEmpty
                           ? null
-                          : () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => ProjectDashboardScreen(
-                                  projectId: pid,
-                                  projectName: name,
+                          : () => context.push(
+                              '/projects/$pid',
+                              extra: {'name': name, 'location': location},
+                            ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 15,
+                                  ),
                                 ),
                               ),
-                            ),
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        decoration: AppTheme.cardDecoration(context),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Container(
-                              height: 4,
-                              decoration: BoxDecoration(
-                                color: accent,
-                                borderRadius: const BorderRadius.vertical(
-                                  top: Radius.circular(12),
+                              const SizedBox(width: 8),
+                              Text(
+                                '${(pct * 100).round()}%',
+                                style: AppTheme.tabular(
+                                  TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: cs.primary,
+                                  ),
                                 ),
                               ),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.all(14),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          name,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 15,
-                                          ),
-                                        ),
-                                      ),
-                                      Text(
-                                        '${(pct * 100).round()}%',
-                                        style: AppTheme.tabular(
-                                          TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            color: cs.primary,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  if (location.isNotEmpty) ...[
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      location,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: cs.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                  const SizedBox(height: 10),
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(4),
-                                    child: LinearProgressIndicator(
-                                      value: pct.toDouble(),
-                                      minHeight: 6,
-                                    ),
-                                  ),
-                                ],
+                            ],
+                          ),
+                          if (location.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              location,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: cs.onSurfaceVariant,
                               ),
                             ),
                           ],
-                        ),
+                          const SizedBox(height: 10),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: LinearProgressIndicator(
+                              value: pct.toDouble(),
+                              minHeight: 6,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -1018,9 +1076,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
           return Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Container(
+            child: AppCard(
+              radius: 10,
               padding: const EdgeInsets.all(12),
-              decoration: AppTheme.cardDecoration(context, radius: 10),
               child: Row(
                 children: [
                   Expanded(
@@ -1072,10 +1130,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ),
         const SizedBox(height: 10),
         if (_recentActivity.isEmpty)
-          Container(
-            width: double.infinity,
+          AppCard(
             padding: const EdgeInsets.all(16),
-            decoration: AppTheme.cardDecoration(context),
             child: Text(
               l.noTasksYet,
               style: TextStyle(color: cs.onSurfaceVariant),
@@ -1085,66 +1141,59 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           ..._recentActivity.map((act) {
             return Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: Material(
-                color: cs.surface,
-                borderRadius: BorderRadius.circular(10),
-                child: InkWell(
-                  onTap: (act.projectId.isEmpty || act.flatId.isEmpty)
-                      ? null
-                      : () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => FlatTasksScreen(
-                              projectId: act.projectId,
-                              flatId: act.flatId,
-                              flatNumber: act.flatNumber,
+              child: AppCard(
+                radius: 10,
+                padding: const EdgeInsets.all(12),
+                onTap: (act.projectId.isEmpty || act.flatId.isEmpty)
+                    ? null
+                    : () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => FlatTasksScreen(
+                            projectId: act.projectId,
+                            flatId: act.flatId,
+                            flatNumber: act.flatNumber,
+                          ),
+                        ),
+                      ),
+                child: Row(
+                  children: [
+                    Icon(
+                      act.isCompleted
+                          ? Icons.check_circle_rounded
+                          : Icons.timelapse_rounded,
+                      color: act.isCompleted
+                          ? AppTheme.statusSuccess(context)
+                          : AppTheme.statusWarning(context),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            act.title,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
-                        ),
-                  borderRadius: BorderRadius.circular(10),
-                  child: Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: AppTheme.cardDecoration(context, radius: 10),
-                    child: Row(
-                      children: [
-                        Icon(
-                          act.isCompleted
-                              ? Icons.check_circle_rounded
-                              : Icons.timelapse_rounded,
-                          color: act.isCompleted
-                              ? AppTheme.statusSuccess(context)
-                              : AppTheme.statusWarning(context),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                act.title,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              Text(
-                                act.subtitle,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
+                          Text(
+                            act.subtitle,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: cs.onSurfaceVariant,
+                            ),
                           ),
-                        ),
-                        Text(
-                          DateFormat('dd MMM').format(act.timestamp),
-                          style: AppTheme.tabular(
-                            TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
+                    Text(
+                      DateFormat('dd MMM').format(act.timestamp),
+                      style: AppTheme.tabular(
+                        TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             );

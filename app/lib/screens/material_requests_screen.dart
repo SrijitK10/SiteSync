@@ -5,7 +5,9 @@ import '../l10n/app_localizations.dart';
 import '../services/api_client.dart';
 import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_card.dart';
 import '../widgets/materials/material_sheets.dart';
 import '../widgets/task_material_workflow.dart' show ReceiptPreviewDialog;
 import 'order_detail_screen.dart';
@@ -288,7 +290,7 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
             )
           : Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 960),
+                constraints: const BoxConstraints(maxWidth: 1080),
                 child: TabBarView(
                   controller: _tabController,
                   children: [
@@ -431,15 +433,12 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+      child: AppCard(
+        padding: const EdgeInsets.all(14),
         onTap: () => _openOrderDetail(req, isAdmin, canEdit),
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: AppTheme.cardDecoration(context),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -605,8 +604,7 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
                   icon: const Icon(Icons.receipt_long_outlined, size: 17),
                   label: Text(l.viewInvoiceBtn),
                 ),
-            ],
-          ),
+          ],
         ),
       ),
     );
@@ -636,9 +634,9 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
             ),
           const SizedBox(height: 10),
           if (_vendors.isEmpty)
-            Container(
+            AppCard(
               padding: const EdgeInsets.all(20),
-              decoration: AppTheme.cardDecoration(context, radius: 10),
+              radius: 10,
               child: Text(
                 l.noVendorsYet,
                 textAlign: TextAlign.center,
@@ -646,64 +644,89 @@ class _MaterialRequestsScreenState extends ConsumerState<MaterialRequestsScreen>
               ),
             )
           else
-            ..._vendors.map((v) {
-              final name = (v['name'] ?? '').toString();
-              final category = (v['category'] ?? '').toString();
-              final phone = (v['phone'] ?? '').toString();
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: AppTheme.cardDecoration(context),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        name,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 15,
-                        ),
-                      ),
-                      if (category.isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          category,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: cs.onSurfaceVariant,
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final twoCols = constraints.maxWidth >= 780;
+                final cardWidth = twoCols
+                    ? (constraints.maxWidth - 12) / 2
+                    : constraints.maxWidth;
+
+                return Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: _vendors.asMap().entries.map((entry) {
+                    final idx = entry.key;
+                    final v = entry.value;
+                    final name = (v['name'] ?? '').toString();
+                    final category = (v['category'] ?? '').toString();
+                    final phone = (v['phone'] ?? '').toString();
+
+                    return SizedBox(
+                      width: cardWidth,
+                      child: StaggeredEntrance(
+                        index: idx,
+                        child: AppCard(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15,
+                                ),
+                              ),
+                              if (category.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  category,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                              if (phone.isNotEmpty) ...[
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        minimumSize: const Size(0, 42),
+                                      ),
+                                      onPressed: () => _launchPhone(phone),
+                                      icon: const Icon(
+                                        Icons.call_outlined,
+                                        size: 18,
+                                      ),
+                                      label: Text(l.callBtn),
+                                    ),
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        minimumSize: const Size(0, 42),
+                                      ),
+                                      onPressed: () => _launchWhatsApp(phone),
+                                      icon: const Icon(
+                                        Icons.chat_outlined,
+                                        size: 18,
+                                      ),
+                                      label: Text(l.whatsappBtn),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ],
                           ),
                         ),
-                      ],
-                      if (phone.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                minimumSize: const Size(0, 42),
-                              ),
-                              onPressed: () => _launchPhone(phone),
-                              icon: const Icon(Icons.call_outlined, size: 18),
-                              label: Text(l.callBtn),
-                            ),
-                            OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                minimumSize: const Size(0, 42),
-                              ),
-                              onPressed: () => _launchWhatsApp(phone),
-                              icon: const Icon(Icons.chat_outlined, size: 18),
-                              label: Text(l.whatsappBtn),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              );
-            }),
+                      ),
+                    );
+                  }).toList(),
+                );
+              },
+            ),
         ],
       ),
     );

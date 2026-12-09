@@ -13,7 +13,9 @@ import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
 import '../state/projects_provider.dart';
 import '../state/users_provider.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_card.dart';
 import '../widgets/app_text_field.dart';
 import '../widgets/assignee_selector.dart';
 import '../widgets/materials/material_sheets.dart' show kMaterialUnits;
@@ -987,7 +989,7 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
             )
           : Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1000),
+                constraints: const BoxConstraints(maxWidth: 1080),
                 child: TabBarView(
                   controller: _tabController,
                   children: [
@@ -1048,9 +1050,8 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
 
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: Container(
+              child: AppCard(
                 padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-                decoration: AppTheme.cardDecoration(context),
                 child: Row(
                   children: [
                     CircleAvatar(
@@ -1194,67 +1195,87 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
             ),
           ),
           const SizedBox(height: 12),
-          ...filtered.map((sku) {
-            final name = (sku['name'] ?? '').toString();
-            final category = (sku['category'] ?? '').toString();
-            final unit = (sku['default_unit'] ?? sku['unit'] ?? 'units')
-                .toString();
-            final rate = (sku['standard_rate_inr'] as num?) ?? 0;
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final twoCols = constraints.maxWidth >= 780;
+              final cardWidth = twoCols
+                  ? (constraints.maxWidth - 12) / 2
+                  : constraints.maxWidth;
 
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
-                decoration: AppTheme.cardDecoration(context),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            name,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 15,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '$category · $unit · ${_currency.format(rate)}',
-                            style: AppTheme.tabular(
-                              TextStyle(
-                                fontSize: 12,
-                                color: cs.onSurfaceVariant,
+              return Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: filtered.asMap().entries.map((entry) {
+                  final idx = entry.key;
+                  final sku = entry.value;
+                  final name = (sku['name'] ?? '').toString();
+                  final category = (sku['category'] ?? '').toString();
+                  final unit = (sku['default_unit'] ?? sku['unit'] ?? 'units')
+                      .toString();
+                  final rate = (sku['standard_rate_inr'] as num?) ?? 0;
+
+                  return SizedBox(
+                    width: cardWidth,
+                    child: StaggeredEntrance(
+                      index: idx,
+                      child: AppCard(
+                        padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    name,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '$category · $unit · ${_currency.format(rate)}',
+                                    style: AppTheme.tabular(
+                                      TextStyle(
+                                        fontSize: 12,
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ),
-                        ],
+                            PopupMenuButton<String>(
+                              tooltip: l.moreActionsLabel,
+                              icon: const Icon(Icons.more_vert_rounded),
+                              onSelected: (v) {
+                                if (v == 'edit') _showSkuDialog(sku: sku);
+                                if (v == 'delete') _deleteSku(sku);
+                              },
+                              itemBuilder: (_) => [
+                                PopupMenuItem(
+                                  value: 'edit',
+                                  child: Text(l.editBtn),
+                                ),
+                                PopupMenuItem(
+                                  value: 'delete',
+                                  child: Text(
+                                    l.delete,
+                                    style: TextStyle(color: cs.error),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                    PopupMenuButton<String>(
-                      tooltip: l.moreActionsLabel,
-                      icon: const Icon(Icons.more_vert_rounded),
-                      onSelected: (v) {
-                        if (v == 'edit') _showSkuDialog(sku: sku);
-                        if (v == 'delete') _deleteSku(sku);
-                      },
-                      itemBuilder: (_) => [
-                        PopupMenuItem(value: 'edit', child: Text(l.editBtn)),
-                        PopupMenuItem(
-                          value: 'delete',
-                          child: Text(
-                            l.delete,
-                            style: TextStyle(color: cs.error),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }),
+                  );
+                }).toList(),
+              );
+            },
+          ),
         ],
       ),
     );
@@ -1330,129 +1351,159 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
             ),
           ),
           const SizedBox(height: 12),
-          ...filtered.map((v) {
-            final name = (v['name'] ?? '').toString();
-            final category = (v['category'] ?? '').toString();
-            final phone = (v['phone'] ?? '').toString();
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final twoCols = constraints.maxWidth >= 780;
+              final cardWidth = twoCols
+                  ? (constraints.maxWidth - 12) / 2
+                  : constraints.maxWidth;
 
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: AppTheme.cardDecoration(context),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                name,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 15,
+              return Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: filtered.asMap().entries.map((entry) {
+                  final idx = entry.key;
+                  final v = entry.value;
+                  final name = (v['name'] ?? '').toString();
+                  final category = (v['category'] ?? '').toString();
+                  final phone = (v['phone'] ?? '').toString();
+
+                  return SizedBox(
+                    width: cardWidth,
+                    child: StaggeredEntrance(
+                      index: idx,
+                      child: AppCard(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        name,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 15,
+                                        ),
+                                      ),
+                                      Text(
+                                        category,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: cs.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                              Text(
-                                category,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: cs.onSurfaceVariant,
+                                PopupMenuButton<String>(
+                                  tooltip: l.moreActionsLabel,
+                                  icon: const Icon(Icons.more_vert_rounded),
+                                  onSelected: (action) {
+                                    if (action == 'edit') {
+                                      _showVendorDialog(vendor: v);
+                                    }
+                                    if (action == 'delete') _deleteVendor(v);
+                                  },
+                                  itemBuilder: (_) => [
+                                    PopupMenuItem(
+                                      value: 'edit',
+                                      child: Text(l.editBtn),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'delete',
+                                      child: Text(
+                                        l.delete,
+                                        style: TextStyle(color: cs.error),
+                                      ),
+                                    ),
+                                  ],
                                 ),
+                              ],
+                            ),
+                            if (phone.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size(0, 42),
+                                    ),
+                                    onPressed: () {
+                                      final cleaned = phone.replaceAll(
+                                        RegExp(r'[^\d+]'),
+                                        '',
+                                      );
+                                      if (cleaned.isNotEmpty) {
+                                        launchUrl(Uri.parse('tel:$cleaned'));
+                                      }
+                                    },
+                                    icon: const Icon(
+                                      Icons.call_outlined,
+                                      size: 18,
+                                    ),
+                                    label: Text(l.callBtn),
+                                  ),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size(0, 42),
+                                    ),
+                                    onPressed: () {
+                                      final digits = phone.replaceAll(
+                                        RegExp(r'[^\d]'),
+                                        '',
+                                      );
+                                      if (digits.isNotEmpty) {
+                                        final f = digits.length == 10
+                                            ? '91$digits'
+                                            : digits;
+                                        launchUrl(
+                                          Uri.parse('https://wa.me/$f'),
+                                          mode: LaunchMode.externalApplication,
+                                        );
+                                      }
+                                    },
+                                    icon: const Icon(
+                                      Icons.chat_outlined,
+                                      size: 18,
+                                    ),
+                                    label: Text(l.whatsappBtn),
+                                  ),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size(0, 42),
+                                    ),
+                                    onPressed: () => SharePlus.instance.share(
+                                      ShareParams(
+                                        text: '$name ($category)\nPhone: $phone',
+                                        subject: name,
+                                      ),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.share_outlined,
+                                      size: 18,
+                                    ),
+                                    label: Text(l.shareBtn),
+                                  ),
+                                ],
                               ),
                             ],
-                          ),
-                        ),
-                        PopupMenuButton<String>(
-                          tooltip: l.moreActionsLabel,
-                          icon: const Icon(Icons.more_vert_rounded),
-                          onSelected: (action) {
-                            if (action == 'edit') _showVendorDialog(vendor: v);
-                            if (action == 'delete') _deleteVendor(v);
-                          },
-                          itemBuilder: (_) => [
-                            PopupMenuItem(
-                              value: 'edit',
-                              child: Text(l.editBtn),
-                            ),
-                            PopupMenuItem(
-                              value: 'delete',
-                              child: Text(
-                                l.delete,
-                                style: TextStyle(color: cs.error),
-                              ),
-                            ),
                           ],
                         ),
-                      ],
-                    ),
-                    if (phone.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: const Size(0, 42),
-                            ),
-                            onPressed: () {
-                              final cleaned = phone.replaceAll(
-                                RegExp(r'[^\d+]'),
-                                '',
-                              );
-                              if (cleaned.isNotEmpty) {
-                                launchUrl(Uri.parse('tel:$cleaned'));
-                              }
-                            },
-                            icon: const Icon(Icons.call_outlined, size: 18),
-                            label: Text(l.callBtn),
-                          ),
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: const Size(0, 42),
-                            ),
-                            onPressed: () {
-                              final digits = phone.replaceAll(
-                                RegExp(r'[^\d]'),
-                                '',
-                              );
-                              if (digits.isNotEmpty) {
-                                final f = digits.length == 10
-                                    ? '91$digits'
-                                    : digits;
-                                launchUrl(
-                                  Uri.parse('https://wa.me/$f'),
-                                  mode: LaunchMode.externalApplication,
-                                );
-                              }
-                            },
-                            icon: const Icon(Icons.chat_outlined, size: 18),
-                            label: Text(l.whatsappBtn),
-                          ),
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: const Size(0, 42),
-                            ),
-                            onPressed: () => SharePlus.instance.share(
-                              ShareParams(
-                                text: '$name ($category)\nPhone: $phone',
-                                subject: name,
-                              ),
-                            ),
-                            icon: const Icon(Icons.share_outlined, size: 18),
-                            label: Text(l.shareBtn),
-                          ),
-                        ],
                       ),
-                    ],
-                  ],
-                ),
-              ),
-            );
-          }),
+                    ),
+                  );
+                }).toList(),
+              );
+            },
+          ),
         ],
       ),
     );
@@ -1517,9 +1568,8 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
           ),
           const SizedBox(height: 12),
           if (filtered.isEmpty)
-            Container(
+            AppCard(
               padding: const EdgeInsets.all(24),
-              decoration: AppTheme.cardDecoration(context),
               child: Text(
                 l.noOrdersYet,
                 textAlign: TextAlign.center,
@@ -1545,9 +1595,8 @@ class _AdminConsoleScreenState extends ConsumerState<AdminConsoleScreen>
 
               return Padding(
                 padding: const EdgeInsets.only(bottom: 10),
-                child: Container(
+                child: AppCard(
                   padding: const EdgeInsets.all(14),
-                  decoration: AppTheme.cardDecoration(context),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [

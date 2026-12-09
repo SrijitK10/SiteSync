@@ -9,7 +9,9 @@ import '../services/api_client.dart';
 import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
 import '../state/unread_tracker_provider.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_card.dart';
 import '../widgets/photo_upload_sheet.dart';
 import '../widgets/sync_status_pill.dart';
 
@@ -407,12 +409,13 @@ class _GalleryTabState extends ConsumerState<GalleryTab> {
                         return Center(
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 960),
-                            child: Container(
-                              padding: const EdgeInsets.all(14),
-                              decoration: AppTheme.cardDecoration(context),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
+                            child: StaggeredEntrance(
+                              index: groupIndex,
+                              child: AppCard(
+                                padding: const EdgeInsets.all(14),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
                                   Row(
                                     children: [
                                       if (dateFormatted.isNotEmpty)
@@ -578,6 +581,7 @@ class _GalleryTabState extends ConsumerState<GalleryTab> {
                               ),
                             ),
                           ),
+                        ),
                         );
                       },
                     ),

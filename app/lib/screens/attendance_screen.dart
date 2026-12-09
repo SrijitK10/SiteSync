@@ -11,7 +11,9 @@ import '../services/api_client.dart';
 import '../services/file_export.dart';
 import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_card.dart';
 import '../widgets/app_text_field.dart';
 import '../widgets/stepper_counter_tile.dart';
 
@@ -769,11 +771,9 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
     final cs = Theme.of(context).colorScheme;
     final hasCount = draft.total > 0;
 
-    return Container(
-      decoration: AppTheme.cardDecoration(
-        context,
-        borderColor: hasCount ? cs.primary.withValues(alpha: 0.5) : null,
-      ),
+    return AppCard(
+      padding: EdgeInsets.zero,
+      borderColor: hasCount ? cs.primary.withValues(alpha: 0.5) : null,
       child: Column(
         children: [
           InkWell(
@@ -799,7 +799,8 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
                       ),
                     ),
                   ),
-                  Container(
+                  AnimatedContainer(
+                    duration: AppMotion.resolve(context, AppMotion.fast),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
                       vertical: 4,
@@ -835,18 +836,22 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
                       ),
                       onPressed: () => _confirmDeleteContractor(contractor),
                     ),
-                  Icon(
-                    isExpanded
-                        ? Icons.expand_less_rounded
-                        : Icons.expand_more_rounded,
-                    color: cs.onSurfaceVariant,
+                  AnimatedRotation(
+                    turns: isExpanded ? 0.5 : 0.0,
+                    duration: AppMotion.resolve(context, AppMotion.fast),
+                    curve: AppMotion.decelerate,
+                    child: Icon(
+                      Icons.expand_more_rounded,
+                      color: cs.onSurfaceVariant,
+                    ),
                   ),
                 ],
               ),
             ),
           ),
-          if (isExpanded)
-            Padding(
+          SmoothExpandable(
+            expanded: isExpanded,
+            child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -871,6 +876,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
                 ],
               ),
             ),
+          ),
         ],
       ),
     );

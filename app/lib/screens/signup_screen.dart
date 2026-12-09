@@ -239,7 +239,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     final showPasswordAuth = usesPasswordAuth;
     final isWide = MediaQuery.of(context).size.width >= 640;
 
-    if (isWide || isWindowsDesktop) {
+    if (isWide || isDesktopPlatform) {
       return DesktopAuthShell(
         logoAsset: 'assets/images/rppl.png',
         title: l.createAccount,
