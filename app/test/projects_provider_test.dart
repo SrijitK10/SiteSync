@@ -262,7 +262,12 @@ void main() {
     expect(find.text('Archived (0)'), findsOneWidget);
 
     // Open project card menu and tap Archive Project
-    await tester.tap(find.byIcon(Icons.more_vert).last);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(GridView),
+        matching: find.byIcon(Icons.more_vert),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Archive Project'));
     await tester.pumpAndSettle();
@@ -278,7 +283,12 @@ void main() {
     expect(find.text('Sunrise Residency'), findsOneWidget);
 
     // Restore from Archived tab — moves right back to Active tab!
-    await tester.tap(find.byIcon(Icons.more_vert).last);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(GridView),
+        matching: find.byIcon(Icons.more_vert),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Restore Project'));
     await tester.pumpAndSettle();

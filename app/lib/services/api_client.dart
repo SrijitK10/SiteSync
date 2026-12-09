@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
+import 'platform_env_stub.dart' if (dart.library.io) 'platform_env_io.dart';
 
 const _uuid = Uuid();
 String generateClientSyncId() => _uuid.v4();
@@ -16,6 +17,11 @@ String? _cachedJwt;
 Future<String?> getJwt() => _loadJwt();
 
 Future<String?> _loadJwt() async {
+  if (isRunningInFlutterTest) {
+    final prefs = await SharedPreferences.getInstance();
+    _cachedJwt = prefs.getString(_kJwtKey);
+    return _cachedJwt;
+  }
   if (_cachedJwt != null) return _cachedJwt;
   if (!kIsWeb) {
     try {
@@ -46,7 +52,7 @@ Future<String?> _loadJwt() async {
 
 Future<void> setJwt(String? token) async {
   _cachedJwt = token;
-  if (!kIsWeb) {
+  if (!kIsWeb && !isRunningInFlutterTest) {
     try {
       if (token == null) {
         await _secureStorage.delete(key: _kJwtKey);
