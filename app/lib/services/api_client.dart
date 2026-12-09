@@ -90,15 +90,28 @@ bool _isAllowedCustomBackendUrl(String url) {
           (uri.host == 'localhost' || uri.host == '127.0.0.1'));
 }
 
-String get _resolvedBaseUrl {
-  const bool useLocal = bool.fromEnvironment('LOCAL_BACKEND', defaultValue: true);
-  if (!useLocal) return 'https://sitesync-backend.vercel.app';
-  if (kIsWeb) return 'http://localhost:3000';
+const String kProductionBackendUrl = 'https://sitesync-backend.vercel.app';
+
+String resolveApiBaseUrl({
+  bool? useLocalOverride,
+  bool isWeb = kIsWeb,
+  TargetPlatform? platform,
+}) {
+  final useLocal = useLocalOverride ??
+      const bool.fromEnvironment(
+        'LOCAL_BACKEND',
+        defaultValue: !kReleaseMode,
+      );
+  if (!useLocal) return kProductionBackendUrl;
+  if (isWeb) return 'http://localhost:3000';
   // For physical Android devices via USB (with `adb reverse tcp:3000 tcp:3000`)
   // and local emulators, localhost:3000 forwards directly to the Mac host.
-  if (defaultTargetPlatform == TargetPlatform.android) return 'http://localhost:3000';
+  final targetPlatform = platform ?? defaultTargetPlatform;
+  if (targetPlatform == TargetPlatform.android) return 'http://localhost:3000';
   return 'http://127.0.0.1:3000';
 }
+
+String get _resolvedBaseUrl => resolveApiBaseUrl();
 
 final Dio apiClient =
     Dio(

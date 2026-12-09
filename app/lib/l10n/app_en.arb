@@ -720,5 +720,12 @@
   "verifyingUpdateLabel": "Verifying installer...",
   "installingUpdateLabel": "Installing update and restarting...",
   "updateCheckFailedLabel": "Update failed: {error}",
-  "@updateCheckFailedLabel": { "placeholders": { "error": { "type": "String" } } }
+  "@updateCheckFailedLabel": { "placeholders": { "error": { "type": "String" } } },
+  "authMethodEmail": "Email & Password",
+  "authMethodMobileOtp": "Mobile & OTP",
+  "browserOtpWaitingTitle": "Complete OTP verification in your browser",
+  "browserOtpWaitingSubtitle": "We opened a verification page for +91 {phone}. Enter the 6-digit SMS code there to continue.",
+  "@browserOtpWaitingSubtitle": { "placeholders": { "phone": { "type": "String" } } },
+  "openBrowserAgain": "Open Browser Again",
+  "desktopOtpHint": "Opens a secure browser tab to verify your mobile number with an SMS code."
 }

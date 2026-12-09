@@ -2042,4 +2042,26 @@ class AppLocalizationsEn extends AppLocalizations {
   String updateCheckFailedLabel(String error) {
     return 'Update failed: $error';
   }
+
+  @override
+  String get authMethodEmail => 'Email & Password';
+
+  @override
+  String get authMethodMobileOtp => 'Mobile & OTP';
+
+  @override
+  String get browserOtpWaitingTitle =>
+      'Complete OTP verification in your browser';
+
+  @override
+  String browserOtpWaitingSubtitle(String phone) {
+    return 'We opened a verification page for +91 $phone. Enter the 6-digit SMS code there to continue.';
+  }
+
+  @override
+  String get openBrowserAgain => 'Open Browser Again';
+
+  @override
+  String get desktopOtpHint =>
+      'Opens a secure browser tab to verify your mobile number with an SMS code.';
 }

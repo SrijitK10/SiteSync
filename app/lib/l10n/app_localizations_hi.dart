@@ -2049,4 +2049,26 @@ class AppLocalizationsHi extends AppLocalizations {
   String updateCheckFailedLabel(String error) {
     return 'अपडेट विफल: $error';
   }
+
+  @override
+  String get authMethodEmail => 'ईमेल और पासवर्ड';
+
+  @override
+  String get authMethodMobileOtp => 'मोबाइल और OTP';
+
+  @override
+  String get browserOtpWaitingTitle =>
+      'अपने ब्राउज़र में OTP सत्यापन पूरा करें';
+
+  @override
+  String browserOtpWaitingSubtitle(String phone) {
+    return 'हमने +91 $phone के लिए एक सत्यापन पेज खोला है। आगे बढ़ने के लिए वहाँ 6-अंकीय SMS कोड दर्ज करें।';
+  }
+
+  @override
+  String get openBrowserAgain => 'ब्राउज़र फिर से खोलें';
+
+  @override
+  String get desktopOtpHint =>
+      'SMS कोड से आपका मोबाइल नंबर सत्यापित करने के लिए एक सुरक्षित ब्राउज़र टैब खुलेगा।';
 }

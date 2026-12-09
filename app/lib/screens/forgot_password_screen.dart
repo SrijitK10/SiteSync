@@ -1,15 +1,18 @@
 import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../l10n/app_localizations.dart';
 import '../services/api_client.dart';
+import '../services/desktop_phone_auth_service.dart';
 import '../services/phone_auth_service.dart';
 import '../services/platform_utils.dart';
 import '../widgets/app_button.dart';
 import '../widgets/app_card.dart';
 import '../widgets/app_text_field.dart';
 import '../widgets/desktop_auth_shell.dart';
+import '../widgets/desktop_otp_waiting_card.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -34,6 +37,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   bool _obscurePassword = true;
   bool _obscureConfirm = true;
   bool _preferRecaptcha = false;
+  DesktopPhoneAuthSession? _desktopOtpSession;
 
   void _sendPhoneOTP() async {
     final l = AppLocalizations.of(context)!;
@@ -46,6 +50,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     }
 
     final fullPhone = '+91$phone';
+    if (isDesktopPlatform) {
+      await _startDesktopResetOTP(fullPhone);
+      return;
+    }
+
     setState(() => _isLoading = true);
 
     try {
@@ -101,6 +110,38 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         );
       }
     }
+  }
+
+  Future<void> _startDesktopResetOTP(String fullPhone) async {
+    await DesktopPhoneAuthService.runVerificationFlow(
+      phoneNumber: fullPhone,
+      mode: 'reset',
+      getCurrentSession: () => _desktopOtpSession,
+      setSession: (s) => setState(() => _desktopOtpSession = s),
+      setLoading: (v) => setState(() => _isLoading = v),
+      isMounted: () => mounted,
+      onVerified: (idToken) async {
+        setState(() {
+          _firebaseIdToken = idToken;
+          _isLoading = false;
+          _step = 3;
+        });
+      },
+      onError: (e) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(extractErrorMessage(e))),
+        );
+      },
+    );
+  }
+
+  Future<void> _cancelDesktopOTP() async {
+    final session = _desktopOtpSession;
+    _desktopOtpSession = null;
+    if (mounted) {
+      setState(() => _isLoading = false);
+    }
+    await session?.cancel();
   }
 
   void _startResendTimer() {
@@ -207,6 +248,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
   @override
   void dispose() {
+    _desktopOtpSession?.cancel();
     _phoneController.dispose();
     _otpController.dispose();
     _passwordController.dispose();
@@ -314,6 +356,20 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   }
 
   List<Widget> _buildPhoneStep(AppLocalizations l) {
+    final session = _desktopOtpSession;
+    if (session != null) {
+      return [
+        DesktopOtpWaitingCard(
+          phoneNumber: _phoneController.text.trim(),
+          onReopenBrowser: () => launchUrl(
+            session.authUri,
+            mode: LaunchMode.externalApplication,
+          ),
+          onCancel: _cancelDesktopOTP,
+        ),
+      ];
+    }
+
     return [
       AppTextField(
         label: l.mobileNumber,
@@ -325,6 +381,13 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         textInputAction: TextInputAction.done,
         onSubmitted: (_) => _sendPhoneOTP(),
       ),
+      if (isDesktopPlatform) ...[
+        const SizedBox(height: 8),
+        Text(
+          l.desktopOtpHint,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
       const SizedBox(height: 20),
       AppButton(
         text: l.sendVerificationCode,

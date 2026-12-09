@@ -648,5 +648,11 @@
   "downloadingUpdateLabel": "আপডেট ডাউনলোড হচ্ছে... {percent}%",
   "verifyingUpdateLabel": "ইনস্টলার যাচাই করা হচ্ছে...",
   "installingUpdateLabel": "আপডেট ইনস্টল হচ্ছে ও অ্যাপ রিস্টার্ট হবে...",
-  "updateCheckFailedLabel": "আপডেট ব্যর্থ হয়েছে: {error}"
+  "updateCheckFailedLabel": "আপডেট ব্যর্থ হয়েছে: {error}",
+  "authMethodEmail": "ইমেইল ও পাসওয়ার্ড",
+  "authMethodMobileOtp": "মোবাইল ও OTP",
+  "browserOtpWaitingTitle": "আপনার ব্রাউজারে OTP যাচাইকরণ সম্পূর্ণ করুন",
+  "browserOtpWaitingSubtitle": "আমরা +91 {phone}-এর জন্য একটি যাচাইকরণ পেজ খুলেছি। এগিয়ে যেতে সেখানে ৬-অঙ্কের SMS কোড লিখুন।",
+  "openBrowserAgain": "আবার ব্রাউজার খুলুন",
+  "desktopOtpHint": "SMS কোডের মাধ্যমে আপনার মোবাইল নম্বর যাচাই করতে একটি সুরক্ষিত ব্রাউজার ট্যাব খুলবে।"
 }

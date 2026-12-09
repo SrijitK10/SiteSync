@@ -2,8 +2,10 @@ import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../l10n/app_localizations.dart';
+import '../services/desktop_phone_auth_service.dart';
 import '../services/phone_auth_service.dart';
 import '../services/platform_utils.dart';
 import '../state/auth_provider.dart';
@@ -11,6 +13,7 @@ import '../widgets/app_button.dart';
 import '../widgets/app_card.dart';
 import '../widgets/app_text_field.dart';
 import '../widgets/desktop_auth_shell.dart';
+import '../widgets/desktop_otp_waiting_card.dart';
 
 class SignupScreen extends ConsumerStatefulWidget {
   const SignupScreen({super.key});
@@ -38,6 +41,10 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
   final _confirmPasswordController = TextEditingController();
   bool _obscurePassword = true;
   bool _obscureConfirm = true;
+
+  // Desktop Mobile OTP via browser verification
+  bool _useMobileOtp = false;
+  DesktopPhoneAuthSession? _desktopOtpSession;
 
   void _sendOTP() async {
     final l = AppLocalizations.of(context)!;
@@ -174,6 +181,51 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     }
   }
 
+  Future<void> _startDesktopOTP() async {
+    final l = AppLocalizations.of(context)!;
+    final name = _nameController.text.trim();
+    if (name.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l.enterNameError)),
+      );
+      return;
+    }
+
+    final phone = _phoneController.text.trim();
+    if (phone.isEmpty || phone.length < 10) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l.validMobileError)),
+      );
+      return;
+    }
+
+    await DesktopPhoneAuthService.runVerificationFlow(
+      phoneNumber: '+91$phone',
+      mode: 'signup',
+      getCurrentSession: () => _desktopOtpSession,
+      setSession: (s) => setState(() => _desktopOtpSession = s),
+      setLoading: (v) => setState(() => _isLoading = v),
+      isMounted: () => mounted,
+      onVerified: (idToken) => ref
+          .read(authProvider.notifier)
+          .loginWithFirebaseToken(idToken, name: name),
+      onError: (e) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(extractErrorMessage(e))),
+        );
+      },
+    );
+  }
+
+  Future<void> _cancelDesktopOTP() async {
+    final session = _desktopOtpSession;
+    _desktopOtpSession = null;
+    if (mounted) {
+      setState(() => _isLoading = false);
+    }
+    await session?.cancel();
+  }
+
   void _registerWithPassword() async {
     final l = AppLocalizations.of(context)!;
     final name = _nameController.text.trim();
@@ -224,6 +276,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
 
   @override
   void dispose() {
+    _desktopOtpSession?.cancel();
     _nameController.dispose();
     _phoneController.dispose();
     _otpController.dispose();
@@ -237,26 +290,45 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context)!;
     final showPasswordAuth = usesPasswordAuth;
+    final isDesktop = isDesktopPlatform;
+    final showDesktopOtp = isDesktop && _useMobileOtp;
     final isWide = MediaQuery.of(context).size.width >= 640;
 
-    if (isWide || isDesktopPlatform) {
+    if (isWide || isDesktop) {
       return DesktopAuthShell(
         logoAsset: 'assets/images/rppl.png',
         title: l.createAccount,
         subtitle: l.createAccountSubtitle,
         form: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: showPasswordAuth
-              ? _buildEmailPasswordFlow(l)
-              : _buildPhoneOTPFlow(l),
+          children: [
+            if (isDesktop) ...[
+              DesktopAuthMethodSelector(
+                useMobileOtp: _useMobileOtp,
+                onChanged: (useOtp) {
+                  if (!useOtp) {
+                    _cancelDesktopOTP();
+                  }
+                  setState(() => _useMobileOtp = useOtp);
+                },
+              ),
+              const SizedBox(height: 20),
+            ],
+            if (showDesktopOtp)
+              ..._buildDesktopPhoneOTPFlow(l)
+            else if (showPasswordAuth)
+              ..._buildEmailPasswordFlow(l)
+            else
+              ..._buildPhoneOTPFlow(l),
+          ],
         ),
-        footer: showPasswordAuth
-            ? null
-            : Text(
+        footer: (!showPasswordAuth || showDesktopOtp)
+            ? Text(
                 l.recaptchaNotice,
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodySmall,
-              ),
+              )
+            : null,
       );
     }
 
@@ -312,6 +384,67 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
         ),
       ),
     );
+  }
+
+  List<Widget> _buildDesktopPhoneOTPFlow(AppLocalizations l) {
+    final theme = Theme.of(context);
+    final session = _desktopOtpSession;
+
+    if (session != null) {
+      return [
+        DesktopOtpWaitingCard(
+          phoneNumber: _phoneController.text.trim(),
+          onReopenBrowser: () => launchUrl(
+            session.authUri,
+            mode: LaunchMode.externalApplication,
+          ),
+          onCancel: _cancelDesktopOTP,
+        ),
+      ];
+    }
+
+    return [
+      AppTextField(
+        label: l.fullName,
+        hint: l.fullNameHint,
+        controller: _nameController,
+        textInputAction: TextInputAction.next,
+      ),
+      const SizedBox(height: 16),
+      AppTextField(
+        label: l.mobileNumber,
+        hint: l.mobileNumberHint,
+        controller: _phoneController,
+        keyboardType: TextInputType.phone,
+        maxLength: 10,
+        prefixText: '+91  ',
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _startDesktopOTP(),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        l.desktopOtpHint,
+        style: theme.textTheme.bodySmall,
+      ),
+      const SizedBox(height: 20),
+      AppButton(
+        text: l.sendVerificationCode,
+        isLoading: _isLoading,
+        onPressed: _startDesktopOTP,
+      ),
+      const SizedBox(height: 16),
+      Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(l.alreadyHaveAccount, style: theme.textTheme.bodyMedium),
+          TextButton(
+            onPressed: () => context.go('/login'),
+            child: Text(l.logIn),
+          ),
+        ],
+      ),
+    ];
   }
 
   List<Widget> _buildPhoneOTPFlow(AppLocalizations l) {

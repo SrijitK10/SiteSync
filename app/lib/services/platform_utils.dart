@@ -26,7 +26,7 @@ bool get isDesktopPlatform {
       defaultTargetPlatform == TargetPlatform.linux;
 }
 
-bool get usesPasswordAuth => isApplePlatform || isWindowsDesktop;
+bool get usesPasswordAuth => isApplePlatform || isDesktopPlatform;
 
 /// Turns any error thrown by the app (Dio, Firebase Auth, or a generic
 /// exception) into a short, user-facing message — never a raw stack trace

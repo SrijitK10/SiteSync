@@ -99,6 +99,8 @@ jobs:
           flutter build windows --release `
             --build-name=$env:APP_VERSION `
             --build-number=$env:BUILD_NUMBER `
+            --dart-define=LOCAL_BACKEND=false `
+            --dart-define=API_URL=https://sitesync-backend.vercel.app `
             --dart-define=APP_VERSION=$env:APP_VERSION `
             --dart-define=APP_BUILD_NUMBER=$env:BUILD_NUMBER `
             --dart-define=APP_COMMIT_SHA=$env:GITHUB_SHA

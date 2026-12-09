@@ -3777,6 +3777,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Update failed: {error}'**
   String updateCheckFailedLabel(String error);
+
+  /// No description provided for @authMethodEmail.
+  ///
+  /// In en, this message translates to:
+  /// **'Email & Password'**
+  String get authMethodEmail;
+
+  /// No description provided for @authMethodMobileOtp.
+  ///
+  /// In en, this message translates to:
+  /// **'Mobile & OTP'**
+  String get authMethodMobileOtp;
+
+  /// No description provided for @browserOtpWaitingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Complete OTP verification in your browser'**
+  String get browserOtpWaitingTitle;
+
+  /// No description provided for @browserOtpWaitingSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'We opened a verification page for +91 {phone}. Enter the 6-digit SMS code there to continue.'**
+  String browserOtpWaitingSubtitle(String phone);
+
+  /// No description provided for @openBrowserAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Browser Again'**
+  String get openBrowserAgain;
+
+  /// No description provided for @desktopOtpHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Opens a secure browser tab to verify your mobile number with an SMS code.'**
+  String get desktopOtpHint;
 }
 
 class _AppLocalizationsDelegate

@@ -2032,4 +2032,26 @@ class AppLocalizationsBn extends AppLocalizations {
   String updateCheckFailedLabel(String error) {
     return 'আপডেট ব্যর্থ হয়েছে: $error';
   }
+
+  @override
+  String get authMethodEmail => 'ইমেইল ও পাসওয়ার্ড';
+
+  @override
+  String get authMethodMobileOtp => 'মোবাইল ও OTP';
+
+  @override
+  String get browserOtpWaitingTitle =>
+      'আপনার ব্রাউজারে OTP যাচাইকরণ সম্পূর্ণ করুন';
+
+  @override
+  String browserOtpWaitingSubtitle(String phone) {
+    return 'আমরা +91 $phone-এর জন্য একটি যাচাইকরণ পেজ খুলেছি। এগিয়ে যেতে সেখানে ৬-অঙ্কের SMS কোড লিখুন।';
+  }
+
+  @override
+  String get openBrowserAgain => 'আবার ব্রাউজার খুলুন';
+
+  @override
+  String get desktopOtpHint =>
+      'SMS কোডের মাধ্যমে আপনার মোবাইল নম্বর যাচাই করতে একটি সুরক্ষিত ব্রাউজার ট্যাব খুলবে।';
 }
