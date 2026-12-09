@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rupayan SiteSync — Mobile OTP Verification</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --primary: #1e3a8a;
+      --primary-hover: #1e40af;
+      --danger: #dc2626;
+      --danger-bg: #fef2f2;
+      --success: #15803d;
+      --success-bg: #f0fdf4;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1324;
+        --card: #111c33;
+        --border: #233252;
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --primary: #3b82f6;
+        --primary-hover: #2563eb;
+        --danger: #f87171;
+        --danger-bg: rgba(220, 38, 38, 0.14);
+        --success: #4ade80;
+        --success-bg: rgba(21, 128, 61, 0.16);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+    }
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--primary);
+      margin-bottom: 8px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 22px;
+      font-weight: 700;
+    }
+    p.subtitle {
+      margin: 0 0 20px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    input {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+      font-size: 16px;
+      outline: none;
+    }
+    input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
+    }
+    input.otp {
+      text-align: center;
+      letter-spacing: 8px;
+      font-size: 22px;
+      font-weight: 700;
+    }
+    .btn {
+      width: 100%;
+      margin-top: 16px;
+      padding: 12px 16px;
+      border: none;
+      border-radius: 10px;
+      background: var(--primary);
+      color: #ffffff;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover:not(:disabled) { background: var(--primary-hover); }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-row {
+      display: flex;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .btn-ghost {
+      flex: 1;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-ghost:disabled { opacity: 0.5; cursor: not-allowed; }
+    .alert {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      line-height: 1.45;
+      display: none;
+    }
+    .alert.error {
+      display: block;
+      color: var(--danger);
+      background: var(--danger-bg);
+    }
+    .alert.success {
+      display: block;
+      color: var(--success);
+      background: var(--success-bg);
+    }
+    .hidden { display: none !important; }
+    .footer-note {
+      margin-top: 18px;
+      font-size: 11px;
+      color: var(--muted);
+      text-align: center;
+      line-height: 1.4;
+    }
+  </style>
+  <script src="https://www.gstatic.com/firebasejs/11.9.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/11.9.1/firebase-auth-compat.js"></script>
+</head>
+<body>
+  <main class="card">
+    <div class="badge">Rupayan SiteSync</div>
+    <h1 id="title">Verify Mobile Number</h1>
+    <p class="subtitle" id="subtitle">Confirm your mobile number below to receive a 6-digit SMS code.</p>
+
+    <section id="step-phone">
+      <label for="phone-input">Mobile Number</label>
+      <input id="phone-input" type="tel" autocomplete="tel" placeholder="+919876543210" />
+      <div id="recaptcha-wrap"></div>
+      <button id="send-btn" class="btn" type="button">Send Verification Code</button>
+    </section>
+
+    <section id="step-otp" class="hidden">
+      <label for="otp-input">6-Digit Code</label>
+      <input id="otp-input" class="otp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" />
+      <button id="verify-btn" class="btn" type="button">Verify &amp; Continue</button>
+      <div class="btn-row">
+        <button id="change-btn" class="btn-ghost" type="button">Change Number</button>
+        <button id="resend-btn" class="btn-ghost" type="button">Resend Code</button>
+      </div>
+    </section>
+
+    <section id="step-done" class="hidden">
+      <div class="alert success" style="display:block; margin-top:0;">
+        Verification complete! Returning you to the Rupayan SiteSync desktop app...
+      </div>
+    </section>
+
+    <form id="callback-form" method="POST" class="hidden">
+      <input id="cb-state" type="hidden" name="state" />
+      <input id="cb-token" type="hidden" name="idToken" />
+    </form>
+
+    <div id="status-box" class="alert"></div>
+    <p class="footer-note">Protected by reCAPTCHA. Google Privacy Policy and Terms apply.</p>
+  </main>
+
+  <script>
+    (function () {
+      const firebaseConfig = {
+        apiKey: 'AIzaSyBs3e8m1l2CpdzQvmgZcXVAwB454KjlQlg',
+        authDomain: 'rupayan-81953.firebaseapp.com',
+        projectId: 'rupayan-81953',
+        storageBucket: 'rupayan-81953.firebasestorage.app',
+        messagingSenderId: '648404388408',
+        appId: '1:648404388408:web:dc86d54ad332e9e4d634cd'
+      };
+
+      const params = new URLSearchParams(window.location.search);
+      const portRaw = params.get('port') || '';
+      const portNum = Number(portRaw);
+      const state = params.get('state') || '';
+      const mode = params.get('mode') || 'login';
+      const initialPhone = (params.get('phone') || '').trim();
+
+      const titleEl = document.getElementById('title');
+      const subtitleEl = document.getElementById('subtitle');
+      const stepPhone = document.getElementById('step-phone');
+      const stepOtp = document.getElementById('step-otp');
+      const stepDone = document.getElementById('step-done');
+      const phoneInput = document.getElementById('phone-input');
+      const otpInput = document.getElementById('otp-input');
+      const sendBtn = document.getElementById('send-btn');
+      const verifyBtn = document.getElementById('verify-btn');
+      const changeBtn = document.getElementById('change-btn');
+      const resendBtn = document.getElementById('resend-btn');
+      const statusBox = document.getElementById('status-box');
+      const callbackForm = document.getElementById('callback-form');
+      const cbState = document.getElementById('cb-state');
+      const cbToken = document.getElementById('cb-token');
+
+      if (mode === 'reset') {
+        titleEl.textContent = 'Reset Password via Mobile OTP';
+      } else if (mode === 'signup') {
+        titleEl.textContent = 'Create Account via Mobile OTP';
+      }
+
+      if (initialPhone) {
+        phoneInput.value = initialPhone;
+      }
+
+      function showError(msg) {
+        statusBox.className = 'alert error';
+        statusBox.textContent = msg;
+      }
+
+      function clearStatus() {
+        statusBox.className = 'alert';
+        statusBox.textContent = '';
+      }
+
+      if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535 || !/^[A-Za-z0-9_-]{16,128}$/.test(state)) {
+        showError('Invalid desktop verification link. Please close this tab and try again from the desktop app.');
+        sendBtn.disabled = true;
+        return;
+      }
+
+      if (typeof firebase === 'undefined' || !firebase.auth) {
+        showError('Unable to load Firebase verification scripts. Check your internet connection and reload this page.');
+        sendBtn.disabled = true;
+        return;
+      }
+
+      firebase.initializeApp(firebaseConfig);
+      const auth = firebase.auth();
+      auth.useDeviceLanguage();
+
+      let confirmationResult = null;
+      let sending = false;
+      let resendTimer = null;
+      let resendSeconds = 0;
+
+      function formatPhone(raw) {
+        const cleaned = raw.trim().replace(/[\s\-()]/g, '');
+        if (!cleaned) return '';
+        if (cleaned.startsWith('+')) return cleaned;
+        if (/^\d{10}$/.test(cleaned)) return '+91' + cleaned;
+        return '+' + cleaned;
+      }
+
+      function friendlyFirebaseError(err) {
+        const code = (err && err.code) || '';
+        switch (code) {
+          case 'auth/invalid-phone-number':
+            return 'That phone number does not look valid. Include country code (e.g. +91...).';
+          case 'auth/too-many-requests':
+            return 'Too many attempts. Please wait a bit before trying again.';
+          case 'auth/invalid-verification-code':
+            return 'That 6-digit code is incorrect. Please check and try again.';
+          case 'auth/code-expired':
+          case 'auth/session-expired':
+            return 'The verification code has expired. Please request a new one.';
+          case 'auth/quota-exceeded':
+            return 'SMS quota exceeded. Please try again later.';
+          case 'auth/network-request-failed':
+            return 'Network error while reaching Firebase. Check your internet connection.';
+          default:
+            return (err && err.message) || 'Verification failed. Please try again.';
+        }
+      }
+
+      function resetVerifier() {
+        if (window.recaptchaVerifier) {
+          try { window.recaptchaVerifier.clear(); } catch (_) {}
+          window.recaptchaVerifier = null;
+        }
+        const wrap = document.getElementById('recaptcha-wrap');
+        const container = document.createElement('div');
+        container.id = 'recaptcha-container';
+        wrap.replaceChildren(container);
+        window.recaptchaVerifier = new firebase.auth.RecaptchaVerifier('recaptcha-container', {
+          size: 'invisible'
+        });
+        return window.recaptchaVerifier;
+      }
+
+      function startResendCountdown() {
+        if (resendTimer) clearInterval(resendTimer);
+        resendSeconds = 30;
+        resendBtn.disabled = true;
+        resendBtn.textContent = 'Resend in ' + resendSeconds + 's';
+        resendTimer = setInterval(function () {
+          resendSeconds -= 1;
+          if (resendSeconds <= 0) {
+            clearInterval(resendTimer);
+            resendTimer = null;
+            resendBtn.disabled = false;
+            resendBtn.textContent = 'Resend Code';
+          } else {
+            resendBtn.textContent = 'Resend in ' + resendSeconds + 's';
+          }
+        }, 1000);
+      }
+
+      async function sendCode() {
+        if (sending) return;
+        clearStatus();
+        const formatted = formatPhone(phoneInput.value);
+        if (!/^\+\d{10,15}$/.test(formatted)) {
+          showError('Enter a valid 10-digit mobile number.');
+          return;
+        }
+
+        sending = true;
+        sendBtn.disabled = true;
+        sendBtn.textContent = 'Sending code...';
+
+        try {
+          const verifier = resetVerifier();
+          confirmationResult = await auth.signInWithPhoneNumber(formatted, verifier);
+          stepPhone.classList.add('hidden');
+          stepOtp.classList.remove('hidden');
+          subtitleEl.textContent = 'Enter the 6-digit code sent to ' + formatted;
+          otpInput.value = '';
+          otpInput.focus();
+          startResendCountdown();
+        } catch (err) {
+          showError(friendlyFirebaseError(err));
+          if (window.recaptchaVerifier) {
+            try { window.recaptchaVerifier.clear(); } catch (_) {}
+            window.recaptchaVerifier = null;
+          }
+        } finally {
+          sending = false;
+          sendBtn.disabled = false;
+          sendBtn.textContent = 'Send Verification Code';
+        }
+      }
+
+      async function verifyCode() {
+        clearStatus();
+        const code = otpInput.value.trim();
+        if (!/^\d{6}$/.test(code)) {
+          showError('Enter the 6-digit verification code.');
+          return;
+        }
+        if (!confirmationResult) {
+          showError('Verification session expired. Please request a new code.');
+          return;
+        }
+
+        verifyBtn.disabled = true;
+        verifyBtn.textContent = 'Verifying...';
+
+        try {
+          const cred = await confirmationResult.confirm(code);
+          const idToken = await cred.user.getIdToken();
+          await auth.signOut().catch(function () {});
+
+          stepOtp.classList.add('hidden');
+          stepDone.classList.remove('hidden');
+          subtitleEl.textContent = 'You are now verified.';
+
+          callbackForm.action = 'http://127.0.0.1:' + portNum + '/callback';
+          cbState.value = state;
+          cbToken.value = idToken;
+          callbackForm.submit();
+        } catch (err) {
+          showError(friendlyFirebaseError(err));
+          verifyBtn.disabled = false;
+          verifyBtn.textContent = 'Verify & Continue';
+        }
+      }
+
+      sendBtn.addEventListener('click', sendCode);
+      verifyBtn.addEventListener('click', verifyCode);
+      otpInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') verifyCode();
+      });
+      phoneInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') sendCode();
+      });
+      changeBtn.addEventListener('click', function () {
+        clearStatus();
+        stepOtp.classList.add('hidden');
+        stepPhone.classList.remove('hidden');
+        subtitleEl.textContent = 'Confirm your mobile number below to receive a 6-digit SMS code.';
+      });
+      resendBtn.addEventListener('click', function () {
+        if (resendSeconds > 0) return;
+        sendCode();
+      });
+    })();
+  </script>
+</body>
+</html>
