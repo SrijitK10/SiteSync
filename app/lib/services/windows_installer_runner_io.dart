@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 
 Directory _updateCacheDir() =>
@@ -12,7 +13,8 @@ Future<void> cleanupOldInstallersPlatform() async {
     final dir = _updateCacheDir();
     if (!await dir.exists()) return;
     await for (final entity in dir.list()) {
-      if (entity is File && entity.path.toLowerCase().endsWith('.exe')) {
+      final lower = entity.path.toLowerCase();
+      if (entity is File && (lower.endsWith('.exe') || lower.endsWith('.apk'))) {
         try {
           await entity.delete();
         } catch (_) {
@@ -67,4 +69,18 @@ Future<void> launchSilentInstallerAndExitPlatform(String installerPath) async {
   // exit so Inno Setup can overwrite rupayan.exe and relaunch it.
   await Future<void>.delayed(const Duration(milliseconds: 150));
   exit(0);
+}
+
+Future<void> launchAndroidApkInstallerPlatform(String apkPath) async {
+  final result = await OpenFilex.open(
+    apkPath,
+    type: 'application/vnd.android.package-archive',
+  );
+  if (result.type != ResultType.done) {
+    throw Exception(
+      result.message.isNotEmpty
+          ? result.message
+          : 'Could not open Android package installer.',
+    );
+  }
 }

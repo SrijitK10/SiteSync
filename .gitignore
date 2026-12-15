@@ -34,6 +34,9 @@ app/app.*.map.json
 app/android/app/debug/
 app/android/app/profile/
 app/android/app/release/
+app/android/key.properties
+*.jks
+*.keystore
 app/ios/Flutter/.last_build_id
 app/linux/build/
 app/macos/build/

@@ -1,4 +1,4 @@
-name: Build Windows Installer & Release
+name: Build & Release Windows + Android
 
 on:
   workflow_dispatch:
@@ -28,11 +28,67 @@ permissions:
   contents: write
 
 jobs:
+  prepare-version:
+    runs-on: ubuntu-latest
+    outputs:
+      app_version: ${{ steps.get_version.outputs.app_version }}
+      build_number: ${{ steps.get_version.outputs.build_number }}
+      full_version: ${{ steps.get_version.outputs.full_version }}
+      version_tag: ${{ steps.get_version.outputs.version_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Extract App Version & Build Metadata
+        id: get_version
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, re
+
+          with open('app/pubspec.yaml', 'r', encoding='utf-8') as f:
+              pubspec = f.read()
+
+          m = re.search(r'version:\s*([0-9]+\.[0-9]+\.[0-9]+)(?:\+([0-9]+))?', pubspec)
+          ver = m.group(1) if m else '1.0.0'
+          pub_build = int(m.group(2)) if (m and m.group(2)) else 1
+          run_num = int(os.environ.get('GITHUB_RUN_NUMBER', '1'))
+          build_num = max(pub_build, run_num)
+
+          custom_tag = os.environ.get('INPUT_CUSTOM_TAG', '').strip()
+          ref = os.environ.get('GITHUB_REF', '')
+          ref_name = os.environ.get('GITHUB_REF_NAME', '')
+          if custom_tag:
+              tag = custom_tag
+          elif ref.startswith('refs/tags/v'):
+              tag = ref_name
+          else:
+              tag = f'v{ver}-build.{build_num}'
+
+          full_ver = f'{ver}+{build_num}'
+          print(f'Detected app version: {full_ver} (tag: {tag})')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              out.write(f'app_version={ver}\n')
+              out.write(f'build_number={build_num}\n')
+              out.write(f'full_version={full_ver}\n')
+              out.write(f'version_tag={tag}\n')
+          PY
+        env:
+          INPUT_CUSTOM_TAG: ${{ github.event.inputs.custom_tag }}
+
   build-windows-installer:
     runs-on: windows-latest
+    needs: prepare-version
     defaults:
       run:
         working-directory: app
+    env:
+      APP_VERSION: ${{ needs.prepare-version.outputs.app_version }}
+      BUILD_NUMBER: ${{ needs.prepare-version.outputs.build_number }}
+      FULL_VERSION: ${{ needs.prepare-version.outputs.full_version }}
+      VERSION_TAG: ${{ needs.prepare-version.outputs.version_tag }}
 
     steps:
       - name: Checkout repository
@@ -48,39 +104,6 @@ jobs:
 
       - name: Enable Windows desktop support
         run: flutter config --enable-windows-desktop
-
-      - name: Extract App Version & Build Metadata
-        id: get_version
-        shell: pwsh
-        run: |
-          $pubspec = Get-Content pubspec.yaml -Raw
-          if ($pubspec -match 'version:\s*([0-9]+\.[0-9]+\.[0-9]+)(\+([0-9]+))?') {
-            $ver = $matches[1]
-            $pubBuild = if ($matches[3]) { [int]$matches[3] } else { 1 }
-          } else {
-            $ver = "1.0.0"
-            $pubBuild = 1
-          }
-          $runNum = [int]$env:GITHUB_RUN_NUMBER
-          $buildNum = [Math]::Max($pubBuild, $runNum)
-
-          if ("${{ github.event.inputs.custom_tag }}" -ne "") {
-            $tag = "${{ github.event.inputs.custom_tag }}"
-          } elseif ("${{ github.ref }}".StartsWith("refs/tags/v")) {
-            $tag = "${{ github.ref_name }}"
-          } else {
-            $tag = "v$ver-build.$buildNum"
-          }
-
-          Write-Host "Detected app version: $ver+$buildNum (tag: $tag)"
-          "APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "BUILD_NUMBER=$buildNum" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "FULL_VERSION=$ver+$buildNum" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "VERSION_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "app_version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "build_number=$buildNum" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "full_version=$ver+$buildNum" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "version_tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Install Flutter dependencies
         run: flutter pub get
@@ -177,8 +200,8 @@ jobs:
             $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLower()
             "$hash  $($file.Name)"
           }
-          $hashes | Out-File -FilePath "build/windows-installer/checksums-sha256.txt" -Encoding ascii
-          Get-Content "build/windows-installer/checksums-sha256.txt"
+          $hashes | Out-File -FilePath "build/windows-installer/checksums-windows-sha256.txt" -Encoding ascii
+          Get-Content "build/windows-installer/checksums-windows-sha256.txt"
 
           $setupFile = Get-Item "build/windows-installer/RupayanSetup.exe"
           $setupHash = (Get-FileHash -Path $setupFile.FullName -Algorithm SHA256).Hash.ToLower()
@@ -210,22 +233,159 @@ jobs:
             app/build/windows-installer/RupayanSetup.exe
             app/build/windows-installer/RupayanSiteSyncSetup-v*.exe
             app/build/windows-installer/RupayanSiteSync-Windows-Portable-v*.zip
-            app/build/windows-installer/checksums-sha256.txt
+            app/build/windows-installer/checksums-windows-sha256.txt
             app/build/windows-installer/latest-windows.json
 
+  build-android-release:
+    runs-on: ubuntu-latest
+    needs: prepare-version
+    defaults:
+      run:
+        working-directory: app
+    env:
+      APP_VERSION: ${{ needs.prepare-version.outputs.app_version }}
+      BUILD_NUMBER: ${{ needs.prepare-version.outputs.build_number }}
+      FULL_VERSION: ${{ needs.prepare-version.outputs.full_version }}
+      VERSION_TAG: ${{ needs.prepare-version.outputs.version_tag }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Configure Android release signing (if secrets set)
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > android/release-keystore.jks
+            cat > android/key.properties <<EOF
+          storeFile=release-keystore.jks
+          storePassword=$KEYSTORE_PASS
+          keyAlias=$KEY_ALIAS
+          keyPassword=${KEY_PASS:-$KEYSTORE_PASS}
+          EOF
+            echo "Configured persistent release signing from GitHub Secrets."
+          else
+            echo "ANDROID_KEYSTORE_BASE64 secret not set; falling back to debug signing."
+          fi
+
+      - name: Install Flutter dependencies
+        run: |
+          flutter pub get
+          flutter gen-l10n
+
+      - name: Build Android release APK
+        run: |
+          flutter build apk --release \
+            --build-name="$APP_VERSION" \
+            --build-number="$BUILD_NUMBER" \
+            --dart-define=LOCAL_BACKEND=false \
+            --dart-define=API_URL=https://sitesync-backend.vercel.app \
+            --dart-define=APP_VERSION="$APP_VERSION" \
+            --dart-define=APP_BUILD_NUMBER="$BUILD_NUMBER" \
+            --dart-define=APP_COMMIT_SHA="$GITHUB_SHA"
+
+      - name: Package Android APK & Update Manifest
+        shell: bash
+        run: |
+          APK_SRC="build/app/outputs/flutter-apk/app-release.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "Expected $APK_SRC to exist after flutter build apk --release"
+            exit 1
+          fi
+
+          mkdir -p build/android-installer
+          cp "$APK_SRC" "build/android-installer/RupayanSiteSync.apk"
+          cp "$APK_SRC" "build/android-installer/RupayanSiteSync-v${FULL_VERSION}.apk"
+
+          (cd build/android-installer && sha256sum *.apk > checksums-android-sha256.txt)
+          cat build/android-installer/checksums-android-sha256.txt
+
+          python3 - <<'PY'
+          import datetime, hashlib, json, os
+
+          apk_path = 'build/android-installer/RupayanSiteSync.apk'
+          with open(apk_path, 'rb') as f:
+              apk_hash = hashlib.sha256(f.read()).hexdigest().lower()
+          apk_size = os.path.getsize(apk_path)
+
+          manifest = {
+              'version': os.environ['APP_VERSION'],
+              'buildNumber': int(os.environ['BUILD_NUMBER']),
+              'fullVersion': os.environ['FULL_VERSION'],
+              'commitSha': os.environ['GITHUB_SHA'],
+              'tagName': os.environ['VERSION_TAG'],
+              'publishedAt': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              'installerAsset': 'RupayanSiteSync.apk',
+              'installerSize': apk_size,
+              'installerSha256': apk_hash,
+              'releaseUrl': f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/tag/{os.environ['VERSION_TAG']}",
+          }
+          with open('build/android-installer/latest-android.json', 'w', encoding='utf-8') as out:
+              json.dump(manifest, out, indent=2)
+              out.write('\n')
+          print(json.dumps(manifest, indent=2))
+          PY
+
+      - name: Upload Android release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rupayan-android-release-assets
+          path: |
+            app/build/android-installer/RupayanSiteSync.apk
+            app/build/android-installer/RupayanSiteSync-v*.apk
+            app/build/android-installer/checksums-android-sha256.txt
+            app/build/android-installer/latest-android.json
+
+  publish-release:
+    runs-on: ubuntu-latest
+    needs: [prepare-version, build-windows-installer, build-android-release]
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.publish_release == 'true'
+    steps:
+      - name: Download Windows release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: rupayan-windows-release-assets
+          path: release-assets
+
+      - name: Download Android release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: rupayan-android-release-assets
+          path: release-assets
+
+      - name: Merge SHA-256 checksums
+        shell: bash
+        run: |
+          cat release-assets/checksums-windows-sha256.txt release-assets/checksums-android-sha256.txt > release-assets/checksums-sha256.txt
+          rm -f release-assets/checksums-windows-sha256.txt release-assets/checksums-android-sha256.txt
+          ls -lh release-assets
+
       - name: Publish GitHub Release
-        if: github.event_name != 'workflow_dispatch' || github.event.inputs.publish_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ env.VERSION_TAG }}
-          name: Rupayan SiteSync ${{ env.FULL_VERSION }}
+          tag_name: ${{ needs.prepare-version.outputs.version_tag }}
+          name: Rupayan SiteSync ${{ needs.prepare-version.outputs.full_version }}
           draft: false
           prerelease: false
           make_latest: true
           generate_release_notes: true
-          files: |
-            app/build/windows-installer/RupayanSetup.exe
-            app/build/windows-installer/RupayanSiteSyncSetup-v*.exe
-            app/build/windows-installer/RupayanSiteSync-Windows-Portable-v*.zip
-            app/build/windows-installer/checksums-sha256.txt
-            app/build/windows-installer/latest-windows.json
+          files: release-assets/*

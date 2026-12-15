@@ -24,6 +24,8 @@ const String kGitHubOwner = 'SrijitK10';
 const String kGitHubRepo = 'SiteSync';
 const String kLatestManifestUrl =
     'https://github.com/$kGitHubOwner/$kGitHubRepo/releases/latest/download/latest-windows.json';
+const String kLatestAndroidManifestUrl =
+    'https://github.com/$kGitHubOwner/$kGitHubRepo/releases/latest/download/latest-android.json';
 const String kLatestReleaseApiUrl =
     'https://api.github.com/repos/$kGitHubOwner/$kGitHubRepo/releases/latest';
 
@@ -72,7 +74,10 @@ class WindowsReleaseInfo {
   final String? releaseUrl;
   final DateTime? publishedAt;
 
-  static WindowsReleaseInfo? tryFromManifestJson(Map<String, dynamic> json) {
+  static WindowsReleaseInfo? tryFromManifestJson(
+    Map<String, dynamic> json, {
+    bool isAndroid = false,
+  }) {
     final version = (json['version'] ?? '').toString().trim();
     if (version.isEmpty) return null;
 
@@ -84,19 +89,25 @@ class WindowsReleaseInfo {
     final fullVersion =
         (json['fullVersion'] ?? '$version+$buildNumber').toString().trim();
     final tagName = (json['tagName'] ?? '').toString().trim();
-    final installerAsset =
-        (json['installerAsset'] ?? 'RupayanSetup.exe').toString().trim();
+    final defaultAsset =
+        isAndroid ? 'RupayanSiteSync.apk' : 'RupayanSetup.exe';
+    final installerAsset = (json['installerAsset'] ??
+            json['apkAsset'] ??
+            defaultAsset)
+        .toString()
+        .trim();
 
     final downloadUrl = tagName.isNotEmpty
         ? 'https://github.com/$kGitHubOwner/$kGitHubRepo/releases/download/$tagName/$installerAsset'
         : 'https://github.com/$kGitHubOwner/$kGitHubRepo/releases/latest/download/$installerAsset';
 
-    final sizeRaw = json['installerSize'];
+    final sizeRaw = json['installerSize'] ?? json['apkSize'];
     final expectedSize = sizeRaw is int
         ? sizeRaw
         : int.tryParse(sizeRaw?.toString() ?? '');
 
-    final shaRaw = json['installerSha256']?.toString().trim().toLowerCase();
+    final shaRaw =
+        (json['installerSha256'] ?? json['apkSha256'])?.toString().trim().toLowerCase();
     final publishedRaw = json['publishedAt']?.toString();
 
     return WindowsReleaseInfo(
@@ -114,23 +125,31 @@ class WindowsReleaseInfo {
     );
   }
 
-  static WindowsReleaseInfo? tryFromGitHubReleaseApi(Map<String, dynamic> json) {
+  static WindowsReleaseInfo? tryFromGitHubReleaseApi(
+    Map<String, dynamic> json, {
+    bool isAndroid = false,
+  }) {
     final tagName = (json['tag_name'] ?? '').toString().trim();
     final assets = json['assets'];
     if (assets is! List) return null;
 
     Map<String, dynamic>? setupAsset;
+    final preferredNames = isAndroid
+        ? const ['rupayansitesync.apk', 'app-release.apk']
+        : const ['rupayansetup.exe'];
+    final fallbackExt = isAndroid ? '.apk' : '.exe';
+
     for (final item in assets) {
       if (item is Map<String, dynamic>) {
-        final name = (item['name'] ?? '').toString();
-        if (name.toLowerCase() == 'rupayansetup.exe') {
+        final name = (item['name'] ?? '').toString().toLowerCase();
+        if (preferredNames.contains(name)) {
           setupAsset = item;
           break;
         }
       }
     }
     setupAsset ??= assets.whereType<Map<String, dynamic>>().firstWhere(
-          (a) => (a['name'] ?? '').toString().toLowerCase().endsWith('.exe'),
+          (a) => (a['name'] ?? '').toString().toLowerCase().endsWith(fallbackExt),
           orElse: () => <String, dynamic>{},
         );
 
@@ -206,6 +225,7 @@ class WindowsUpdateService {
   WindowsUpdateService({
     Dio? dio,
     InstalledAppBuild? installedBuild,
+    bool? targetAndroid,
   })  : _dio = dio ??
             Dio(
               BaseOptions(
@@ -219,28 +239,39 @@ class WindowsUpdateService {
                 },
               ),
             ),
-        _installedBuild = installedBuild ?? kInstalledAppBuild;
+        _installedBuild = installedBuild ?? kInstalledAppBuild,
+        _targetAndroidOverride = targetAndroid;
 
   final Dio _dio;
   final InstalledAppBuild _installedBuild;
+  final bool? _targetAndroidOverride;
 
   InstalledAppBuild get installedBuild => _installedBuild;
 
-  bool get isSupported => isWindowsDesktop;
+  bool get _isAndroid => _targetAndroidOverride ?? isAndroidDevice;
+
+  bool get isSupported =>
+      _targetAndroidOverride != null || isWindowsDesktop || isAndroidDevice;
+
+  String get _manifestUrl =>
+      _isAndroid ? kLatestAndroidManifestUrl : kLatestManifestUrl;
 
   Future<void> cleanupStaleInstallers() => cleanupOldInstallersPlatform();
 
   Future<WindowsReleaseInfo?> fetchLatestRelease() async {
     try {
       final response = await _dio.get<dynamic>(
-        kLatestManifestUrl,
+        _manifestUrl,
         options: Options(responseType: ResponseType.plain),
       );
       final raw = response.data?.toString() ?? '';
       if (raw.trim().isNotEmpty) {
         final decoded = jsonDecode(raw);
         if (decoded is Map<String, dynamic>) {
-          final parsed = WindowsReleaseInfo.tryFromManifestJson(decoded);
+          final parsed = WindowsReleaseInfo.tryFromManifestJson(
+            decoded,
+            isAndroid: _isAndroid,
+          );
           if (parsed != null) return parsed;
         }
       }
@@ -256,12 +287,18 @@ class WindowsUpdateService {
     );
     final apiData = apiResponse.data;
     if (apiData is Map<String, dynamic>) {
-      return WindowsReleaseInfo.tryFromGitHubReleaseApi(apiData);
+      return WindowsReleaseInfo.tryFromGitHubReleaseApi(
+        apiData,
+        isAndroid: _isAndroid,
+      );
     }
     if (apiData is String && apiData.trim().isNotEmpty) {
       final decoded = jsonDecode(apiData);
       if (decoded is Map<String, dynamic>) {
-        return WindowsReleaseInfo.tryFromGitHubReleaseApi(decoded);
+        return WindowsReleaseInfo.tryFromGitHubReleaseApi(
+          decoded,
+          isAndroid: _isAndroid,
+        );
       }
     }
     return null;
@@ -281,12 +318,15 @@ class WindowsUpdateService {
     CancelToken? cancelToken,
   }) async {
     if (!isSupported) {
-      throw UnsupportedError('Windows self-update is only supported on Windows.');
+      throw UnsupportedError(
+        'In-app self-update is only supported on Windows and Android.',
+      );
     }
 
-    final targetPath = await getUpdateTempFilePathPlatform(
-      'RupayanSetup-${release.fullVersion}.exe',
-    );
+    final tempFileName = _isAndroid
+        ? 'RupayanSiteSync-${release.fullVersion}.apk'
+        : 'RupayanSetup-${release.fullVersion}.exe';
+    final targetPath = await getUpdateTempFilePathPlatform(tempFileName);
     await deleteFileIfExistsPlatform(targetPath);
 
     try {
@@ -330,8 +370,14 @@ class WindowsUpdateService {
 
   Future<void> installAndRestart(String installerPath) async {
     if (!isSupported) {
-      throw UnsupportedError('Windows self-update is only supported on Windows.');
+      throw UnsupportedError(
+        'In-app self-update is only supported on Windows and Android.',
+      );
     }
-    await launchSilentInstallerAndExitPlatform(installerPath);
+    if (_isAndroid) {
+      await launchAndroidApkInstallerPlatform(installerPath);
+    } else {
+      await launchSilentInstallerAndExitPlatform(installerPath);
+    }
   }
 }

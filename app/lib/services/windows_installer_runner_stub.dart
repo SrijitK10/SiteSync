@@ -17,5 +17,9 @@ Future<int> getFileSizePlatform(String filePath) async {
 Future<void> deleteFileIfExistsPlatform(String filePath) async {}
 
 Future<void> launchSilentInstallerAndExitPlatform(String installerPath) async {
-  throw UnsupportedError('Windows self-update is only supported on Windows.');
+  throw UnsupportedError('In-app self-update is only supported on Windows and Android.');
+}
+
+Future<void> launchAndroidApkInstallerPlatform(String apkPath) async {
+  throw UnsupportedError('In-app self-update is only supported on Windows and Android.');
 }

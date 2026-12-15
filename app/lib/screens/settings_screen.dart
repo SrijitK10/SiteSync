@@ -503,7 +503,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
 
     Widget buildAppUpdatesCard() {
-      if (!isWindowsDesktop) return const SizedBox.shrink();
+      if (!isWindowsDesktop && !isAndroidDevice) return const SizedBox.shrink();
       final updateState = ref.watch(windowsUpdateProvider);
       final updateNotifier = ref.read(windowsUpdateProvider.notifier);
       final installedVersion = updateNotifier.installedBuild.displayVersion;
@@ -649,7 +649,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   buildAdminPinCard(),
                   const SizedBox(height: 14),
                 ],
-                if (isWindowsDesktop) ...[
+                if (isWindowsDesktop || isAndroidDevice) ...[
                   buildAppUpdatesCard(),
                   const SizedBox(height: 14),
                 ],

@@ -14,6 +14,11 @@ bool get isWindowsDesktop {
   return defaultTargetPlatform == TargetPlatform.windows;
 }
 
+bool get isAndroidDevice {
+  if (kIsWeb) return false;
+  return defaultTargetPlatform == TargetPlatform.android;
+}
+
 bool get isMacOSDesktop {
   if (kIsWeb) return false;
   return defaultTargetPlatform == TargetPlatform.macOS;

@@ -42,7 +42,7 @@ class WindowsUpdateState {
       phase == WindowsUpdatePhase.installing;
 
   bool get shouldShowBanner =>
-      isWindowsDesktop &&
+      (isWindowsDesktop || isAndroidDevice) &&
       !bannerDismissed &&
       availableRelease != null &&
       (phase == WindowsUpdatePhase.available ||
@@ -90,14 +90,16 @@ class WindowsUpdateNotifier extends Notifier<WindowsUpdateState> {
 
   InstalledAppBuild get installedBuild => _service.installedBuild;
 
+  bool get _isSupportedPlatform => isWindowsDesktop || isAndroidDevice;
+
   Future<void> checkOnStartup() async {
-    if (_startupChecked || !isWindowsDesktop) return;
+    if (_startupChecked || !_isSupportedPlatform) return;
     _startupChecked = true;
     await checkForUpdates(silent: true);
   }
 
   Future<void> checkForUpdates({bool silent = false}) async {
-    if (!isWindowsDesktop || state.isBusy) return;
+    if (!_isSupportedPlatform || state.isBusy) return;
 
     if (!silent) {
       state = state.copyWith(
@@ -136,7 +138,7 @@ class WindowsUpdateNotifier extends Notifier<WindowsUpdateState> {
 
   Future<void> downloadAndInstall() async {
     final release = state.availableRelease;
-    if (!isWindowsDesktop || release == null || state.isBusy) return;
+    if (!_isSupportedPlatform || release == null || state.isBusy) return;
 
     _downloadCancelToken?.cancel('restarted');
     final cancelToken = CancelToken();
@@ -178,6 +180,14 @@ class WindowsUpdateNotifier extends Notifier<WindowsUpdateState> {
       );
 
       await _service.installAndRestart(installerPath);
+      if (isAndroidDevice) {
+        // Android opens the system package installer activity while this app
+        // stays alive; return to available state so the user can retry if needed.
+        state = state.copyWith(
+          phase: WindowsUpdatePhase.available,
+          downloadProgress: 0,
+        );
+      }
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.cancel) {
         state = state.copyWith(

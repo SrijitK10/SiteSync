@@ -1,5 +1,25 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:app/services/windows_update_service.dart';
+
+class _UpdateStubAdapter implements HttpClientAdapter {
+  _UpdateStubAdapter(this.handler);
+  final Future<ResponseBody> Function(RequestOptions options) handler;
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) =>
+      handler(options);
+}
 
 void main() {
   group('WindowsReleaseInfo', () {
@@ -110,6 +130,103 @@ void main() {
         downloadUrl: 'https://example.com/RupayanSetup.exe',
       );
       expect(older.isNewerThan(current), isFalse);
+    });
+
+    test('parses latest-android.json manifest cleanly', () {
+      final info = WindowsReleaseInfo.tryFromManifestJson({
+        'version': '1.2.3',
+        'buildNumber': 56,
+        'fullVersion': '1.2.3+56',
+        'commitSha': '1234abcd',
+        'tagName': 'v1.2.3-build.56',
+        'installerAsset': 'RupayanSiteSync.apk',
+        'installerSize': 42000000,
+        'installerSha256': 'DEADbeef',
+        'releaseUrl':
+            'https://github.com/SrijitK10/SiteSync/releases/tag/v1.2.3-build.56',
+      }, isAndroid: true);
+
+      expect(info, isNotNull);
+      expect(info!.version, '1.2.3');
+      expect(info.buildNumber, 56);
+      expect(info.expectedSha256, 'deadbeef');
+      expect(info.expectedSize, 42000000);
+      expect(
+        info.downloadUrl,
+        'https://github.com/SrijitK10/SiteSync/releases/download/v1.2.3-build.56/RupayanSiteSync.apk',
+      );
+    });
+
+    test('parses GitHub Releases API APK asset when isAndroid is true', () {
+      final info = WindowsReleaseInfo.tryFromGitHubReleaseApi({
+        'tag_name': 'v1.2.3-build.56',
+        'html_url':
+            'https://github.com/SrijitK10/SiteSync/releases/tag/v1.2.3-build.56',
+        'assets': [
+          {
+            'name': 'RupayanSetup.exe',
+            'size': 15000000,
+            'browser_download_url': 'https://example.com/RupayanSetup.exe',
+          },
+          {
+            'name': 'RupayanSiteSync-v1.2.3+56.apk',
+            'size': 42000000,
+            'browser_download_url':
+                'https://example.com/RupayanSiteSync-v1.2.3+56.apk',
+          },
+          {
+            'name': 'RupayanSiteSync.apk',
+            'size': 42000000,
+            'browser_download_url':
+                'https://example.com/RupayanSiteSync.apk',
+          },
+        ],
+      }, isAndroid: true);
+
+      expect(info, isNotNull);
+      expect(info!.version, '1.2.3');
+      expect(info.buildNumber, 56);
+      expect(info.downloadUrl, 'https://example.com/RupayanSiteSync.apk');
+      expect(info.expectedSize, 42000000);
+    });
+
+    test('WindowsUpdateService checks latest-android.json when targetAndroid is true',
+        () async {
+      String? requestedUrl;
+      final dio = Dio();
+      dio.httpClientAdapter = _UpdateStubAdapter((options) async {
+        requestedUrl = options.uri.toString();
+        return ResponseBody.fromString(
+          jsonEncode({
+            'version': '1.2.3',
+            'buildNumber': 56,
+            'fullVersion': '1.2.3+56',
+            'tagName': 'v1.2.3-build.56',
+            'installerAsset': 'RupayanSiteSync.apk',
+            'installerSize': 42000000,
+            'installerSha256': 'abcd',
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+      });
+
+      final service = WindowsUpdateService(
+        dio: dio,
+        installedBuild: const InstalledAppBuild(version: '1.2.2', buildNumber: 55),
+        targetAndroid: true,
+      );
+
+      final update = await service.checkForUpdate();
+      expect(requestedUrl, kLatestAndroidManifestUrl);
+      expect(update, isNotNull);
+      expect(update!.fullVersion, '1.2.3+56');
+      expect(
+        update.downloadUrl,
+        'https://github.com/SrijitK10/SiteSync/releases/download/v1.2.3-build.56/RupayanSiteSync.apk',
+      );
     });
   });
 }

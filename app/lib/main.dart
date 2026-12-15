@@ -507,13 +507,14 @@ class _RupayanAppState extends ConsumerState<RupayanApp>
         _navigateNotificationRoute(pendingRoute);
       });
     }
-    if (isWindowsDesktop) {
+    if (isWindowsDesktop || isAndroidDevice) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           ref.read(windowsUpdateProvider.notifier).checkOnStartup();
         }
       });
-    } else if (!isDesktopPlatform && !kIsWeb) {
+    }
+    if (!isDesktopPlatform && !kIsWeb) {
       _initShareListener();
     }
   }
