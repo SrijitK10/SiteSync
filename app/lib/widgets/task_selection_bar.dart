@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -213,7 +214,7 @@ class TaskSelectionHelper {
 
       if (!kIsWeb) {
         for (final id in ids) {
-          await TaskAttachmentsWidget.deleteLocalFiles(id);
+          unawaited(TaskAttachmentsWidget.deleteLocalFiles(id));
         }
       }
 
