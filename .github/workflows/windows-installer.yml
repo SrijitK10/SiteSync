@@ -276,7 +276,29 @@ jobs:
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
-            echo "$KEYSTORE_B64" | base64 --decode > android/release-keystore.jks
+            python3 - <<'PY'
+          import base64, os, re, sys
+
+          raw = os.environ.get('KEYSTORE_B64', '')
+          cleaned = re.sub(r'\s+', '', raw)
+          missing_pad = len(cleaned) % 4
+          if missing_pad:
+              cleaned += '=' * (4 - missing_pad)
+
+          try:
+              data = base64.b64decode(cleaned, validate=True)
+          except Exception as e:
+              print(f'ERROR: ANDROID_KEYSTORE_BASE64 is not valid base64 ({e}). Re-encode your .jks file and update the GitHub secret.')
+              sys.exit(1)
+
+          with open('android/release-keystore.jks', 'wb') as f:
+              f.write(data)
+          print(f'Decoded release-keystore.jks ({len(data)} bytes).')
+          PY
+            if ! keytool -list -keystore android/release-keystore.jks -storepass "$KEYSTORE_PASS" -alias "$KEY_ALIAS" >/dev/null 2>&1; then
+              echo "ERROR: Decoded ANDROID_KEYSTORE_BASE64 failed keytool verification. Check ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS."
+              exit 1
+            fi
             cat > android/key.properties <<EOF
           storeFile=release-keystore.jks
           storePassword=$KEYSTORE_PASS
