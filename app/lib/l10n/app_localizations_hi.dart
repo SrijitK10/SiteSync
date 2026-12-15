@@ -2071,4 +2071,55 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String get desktopOtpHint =>
       'SMS कोड से आपका मोबाइल नंबर सत्यापित करने के लिए एक सुरक्षित ब्राउज़र टैब खुलेगा।';
+
+  @override
+  String get selectTasksBtn => 'चुनें';
+
+  @override
+  String selectedTasksCount(int count) {
+    return '$count चुने गए';
+  }
+
+  @override
+  String deleteSelectedTasksBtn(int count) {
+    return 'हटाएँ ($count)';
+  }
+
+  @override
+  String deleteSelectedTasksTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'कार्य',
+      one: 'कार्य',
+    );
+    return '$count $_temp0 हटाएँ?';
+  }
+
+  @override
+  String deleteSelectedTasksConfirmMsg(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'कार्यों',
+      one: 'कार्य',
+    );
+    return 'चयनित $count $_temp0 को स्थायी रूप से हटाएँ? इसे वापस नहीं लिया जा सकता।';
+  }
+
+  @override
+  String tasksDeletedSuccess(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'कार्य',
+      one: 'कार्य',
+    );
+    return '$count $_temp0 हटाए गए।';
+  }
+
+  @override
+  String andMoreTasksCount(int count) {
+    return '...और $count अन्य';
+  }
 }

@@ -727,5 +727,18 @@
   "browserOtpWaitingSubtitle": "We opened a verification page for +91 {phone}. Enter the 6-digit SMS code there to continue.",
   "@browserOtpWaitingSubtitle": { "placeholders": { "phone": { "type": "String" } } },
   "openBrowserAgain": "Open Browser Again",
-  "desktopOtpHint": "Opens a secure browser tab to verify your mobile number with an SMS code."
+  "desktopOtpHint": "Opens a secure browser tab to verify your mobile number with an SMS code.",
+  "selectTasksBtn": "Select",
+  "selectedTasksCount": "{count} selected",
+  "@selectedTasksCount": { "placeholders": { "count": { "type": "int" } } },
+  "deleteSelectedTasksBtn": "Delete ({count})",
+  "@deleteSelectedTasksBtn": { "placeholders": { "count": { "type": "int" } } },
+  "deleteSelectedTasksTitle": "Delete {count} {count, plural, =1{Task} other{Tasks}}?",
+  "@deleteSelectedTasksTitle": { "placeholders": { "count": { "type": "int" } } },
+  "deleteSelectedTasksConfirmMsg": "Permanently delete {count} selected {count, plural, =1{task} other{tasks}}? This cannot be undone.",
+  "@deleteSelectedTasksConfirmMsg": { "placeholders": { "count": { "type": "int" } } },
+  "tasksDeletedSuccess": "{count} {count, plural, =1{task} other{tasks}} deleted.",
+  "@tasksDeletedSuccess": { "placeholders": { "count": { "type": "int" } } },
+  "andMoreTasksCount": "...and {count} more",
+  "@andMoreTasksCount": { "placeholders": { "count": { "type": "int" } } }
 }

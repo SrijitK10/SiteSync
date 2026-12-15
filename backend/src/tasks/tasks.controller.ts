@@ -30,13 +30,13 @@ export class TasksController {
   @Post()
   @Roles('admin', 'super_admin', 'site_manager')
   create(@Request() req: any, @Body() createTaskDto: any) {
-    return this.tasksService.create(createTaskDto, req.user?.id);
+    return this.tasksService.create(createTaskDto, req.user?.id, req.user?.role);
   }
 
   @Post('batch')
   @Roles('admin', 'super_admin', 'site_manager')
   batchCreate(@Request() req: any, @Body() body: { tasks: any[] }) {
-    return this.tasksService.batchCreateTasks(body.tasks, req.user?.id);
+    return this.tasksService.batchCreateTasks(body.tasks, req.user?.id, req.user?.role);
   }
 
   @Post('copy')
@@ -48,6 +48,12 @@ export class TasksController {
       body.projectId,
       req.user?.id,
     );
+  }
+
+  @Post('batch-delete')
+  @Roles('admin', 'super_admin')
+  batchRemove(@Body() body: { taskIds: string[] }) {
+    return this.tasksService.batchRemove(body?.taskIds);
   }
 
   @Get()
@@ -108,7 +114,7 @@ export class TasksController {
   }
 
   @Delete(':id')
-  @Roles('admin', 'super_admin', 'site_manager')
+  @Roles('admin', 'super_admin')
   remove(@Param('id') id: string) {
     return this.tasksService.remove(id);
   }
@@ -137,7 +143,7 @@ export class TasksController {
   }
 
   @Delete(':id/subtasks/:subtaskId')
-  @Roles('admin', 'super_admin', 'site_manager')
+  @Roles('admin', 'super_admin')
   removeSubtask(
     @Param('id') id: string,
     @Param('subtaskId') subtaskId: string,
@@ -259,7 +265,7 @@ export class TasksController {
   }
 
   @Delete('attachments/:attachmentId')
-  @Roles('admin', 'super_admin', 'site_manager')
+  @Roles('admin', 'super_admin')
   removeAttachment(@Param('attachmentId') attachmentId: string) {
     return this.tasksService.removeAttachment(attachmentId);
   }

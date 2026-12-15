@@ -46,7 +46,7 @@ export class ShiftsController {
   }
 
   @Delete(':id')
-  @Roles('admin', 'super_admin', 'site_manager')
+  @Roles('admin', 'super_admin')
   remove(@Param('id') id: string) {
     return this.shiftsService.remove(id);
   }

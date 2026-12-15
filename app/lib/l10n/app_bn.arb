@@ -654,5 +654,12 @@
   "browserOtpWaitingTitle": "আপনার ব্রাউজারে OTP যাচাইকরণ সম্পূর্ণ করুন",
   "browserOtpWaitingSubtitle": "আমরা +91 {phone}-এর জন্য একটি যাচাইকরণ পেজ খুলেছি। এগিয়ে যেতে সেখানে ৬-অঙ্কের SMS কোড লিখুন।",
   "openBrowserAgain": "আবার ব্রাউজার খুলুন",
-  "desktopOtpHint": "SMS কোডের মাধ্যমে আপনার মোবাইল নম্বর যাচাই করতে একটি সুরক্ষিত ব্রাউজার ট্যাব খুলবে।"
+  "desktopOtpHint": "SMS কোডের মাধ্যমে আপনার মোবাইল নম্বর যাচাই করতে একটি সুরক্ষিত ব্রাউজার ট্যাব খুলবে।",
+  "selectTasksBtn": "বেছে নিন",
+  "selectedTasksCount": "{count}টি বাছাই করা হয়েছে",
+  "deleteSelectedTasksBtn": "মুছুন ({count})",
+  "deleteSelectedTasksTitle": "{count}টি কাজ মুছবেন?",
+  "deleteSelectedTasksConfirmMsg": "বাছাই করা {count}টি কাজ স্থায়ীভাবে মুছে ফেলবেন? এটি আর ফেরানো যাবে না।",
+  "tasksDeletedSuccess": "{count}টি কাজ মুছে ফেলা হয়েছে।",
+  "andMoreTasksCount": "...এবং আরও {count}টি"
 }

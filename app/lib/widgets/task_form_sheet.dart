@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../l10n/app_localizations.dart';
 import '../services/api_client.dart';
 import '../services/platform_utils.dart';
+import '../state/auth_provider.dart';
 import '../theme/app_theme.dart';
 import 'app_text_field.dart';
 import 'assignee_selector.dart';
 
 /// Unified modal sheet for creating or editing a site task.
-class TaskFormSheet extends StatefulWidget {
+class TaskFormSheet extends ConsumerStatefulWidget {
   final String projectId;
   final String? lockedFlatId;
   final bool lockedCommonArea;
@@ -63,10 +65,10 @@ class TaskFormSheet extends StatefulWidget {
   }
 
   @override
-  State<TaskFormSheet> createState() => _TaskFormSheetState();
+  ConsumerState<TaskFormSheet> createState() => _TaskFormSheetState();
 }
 
-class _TaskFormSheetState extends State<TaskFormSheet> {
+class _TaskFormSheetState extends ConsumerState<TaskFormSheet> {
   final _titleController = TextEditingController();
   final _descController = TextEditingController();
   final _subtaskInputController = TextEditingController();
@@ -224,6 +226,7 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
       _isSubmitting = true;
     });
 
+    final isAdmin = ref.read(authProvider).currentUser?.role.isAdmin ?? false;
     final areaType = _isCommonAreaSelected
         ? 'common_area'
         : (_selectedFlatId != null ? 'flat' : 'project');
@@ -245,9 +248,10 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
       'status': _status,
       'priority': _priority,
       'dueDate': _dueDate?.toIso8601String(),
-      'assignedUserIds': _selectedUserIds,
-      'assignedTo':
-          _selectedUserIds.isNotEmpty ? _selectedUserIds.first : null,
+      if (isAdmin) 'assignedUserIds': _selectedUserIds,
+      if (isAdmin)
+        'assignedTo':
+            _selectedUserIds.isNotEmpty ? _selectedUserIds.first : null,
     };
 
     try {
@@ -286,6 +290,7 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
+    final isAdmin = ref.watch(authProvider).currentUser?.role.isAdmin ?? false;
 
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
@@ -554,7 +559,7 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
             ),
           ),
 
-          if (widget.assignableUsers.isNotEmpty) ...[
+          if (isAdmin && widget.assignableUsers.isNotEmpty) ...[
             const SizedBox(height: 14),
             AssigneeSelector(
               users: widget.assignableUsers,

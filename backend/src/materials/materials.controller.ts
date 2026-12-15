@@ -217,7 +217,7 @@ export class MaterialsController {
   }
 
   @Delete('catalog/:id')
-  @Roles('super_admin')
+  @Roles('admin', 'super_admin')
   deleteCatalogItem(@Param('id') id: string) {
     return this.materialsService.deleteCatalogItem(id);
   }

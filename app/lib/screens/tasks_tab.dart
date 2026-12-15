@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../l10n/app_localizations.dart';
@@ -20,6 +21,7 @@ import '../widgets/task_dependency_badge.dart';
 import '../widgets/task_detail_sheet.dart';
 import '../widgets/task_form_sheet.dart';
 import '../widgets/task_reminders_sheet.dart';
+import '../widgets/task_selection_bar.dart';
 
 /// Project Tasks tab: defaults to Checklist view for field supervisors and puts
 /// Board View, Manage Phases, Suggest Work Plan, and Reminders under More.
@@ -47,6 +49,10 @@ class _TasksTabState extends ConsumerState<TasksTab> {
   String _selectedAreaFilter = 'all';
   String _selectedStatusFilter = 'all';
   String _searchQuery = '';
+  bool _isSelectionMode = false;
+  bool _isDeletingSelected = false;
+  final Set<String> _selectedTaskIds = {};
+  String? _selectionAnchorId;
 
   @override
   void initState() {
@@ -114,6 +120,12 @@ class _TasksTabState extends ConsumerState<TasksTab> {
         } else {
           _users = usersData is List ? List<dynamic>.from(usersData) : [];
         }
+        final validIds = _projectTasks
+            .whereType<Map>()
+            .map((t) => TaskSelectionHelper.taskIdOf(Map<String, dynamic>.from(t)))
+            .where((id) => id.isNotEmpty)
+            .toSet();
+        _selectedTaskIds.removeWhere((id) => !validIds.contains(id));
         _isLoading = false;
       });
     } catch (e) {
@@ -201,6 +213,82 @@ class _TasksTabState extends ConsumerState<TasksTab> {
       assignableUsers: _users,
       onUpdated: _refreshData,
     );
+  }
+
+  void _enterSelectionMode([Map<String, dynamic>? initialTask]) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _isSelectionMode = true;
+      if (initialTask != null) {
+        final id = TaskSelectionHelper.taskIdOf(initialTask);
+        if (id.isNotEmpty) {
+          _selectedTaskIds.add(id);
+          _selectionAnchorId = id;
+        }
+      }
+    });
+  }
+
+  void _exitSelectionMode() {
+    if (_isDeletingSelected) return;
+    setState(() {
+      _isSelectionMode = false;
+      _selectedTaskIds.clear();
+      _selectionAnchorId = null;
+    });
+  }
+
+  void _toggleTaskSelection(
+    Map<String, dynamic> task,
+    List<Map<String, dynamic>> visibleTasks,
+  ) {
+    final id = TaskSelectionHelper.taskIdOf(task);
+    if (id.isEmpty) return;
+    setState(() {
+      _selectionAnchorId = TaskSelectionHelper.toggleSelection(
+        selectedIds: _selectedTaskIds,
+        taskId: id,
+        visibleTasks: visibleTasks,
+        anchorTaskId: _selectionAnchorId,
+      );
+    });
+  }
+
+  Future<void> _deleteSelectedTasks() async {
+    if (_isDeletingSelected || _selectedTaskIds.isEmpty) return;
+    final selectedTasks = _projectTasks
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .where((t) => _selectedTaskIds.contains(TaskSelectionHelper.taskIdOf(t)))
+        .toList();
+    if (selectedTasks.isEmpty) return;
+
+    setState(() => _isDeletingSelected = true);
+    final deleted = await TaskSelectionHelper.confirmAndDeleteTasks(
+      context,
+      selectedTasks: selectedTasks,
+    );
+    if (!mounted) return;
+    if (deleted) {
+      final deletedSet = selectedTasks.map(TaskSelectionHelper.taskIdOf).toSet();
+      setState(() {
+        _isDeletingSelected = false;
+        _isSelectionMode = false;
+        _selectedTaskIds.clear();
+        _selectionAnchorId = null;
+        _projectTasks = _projectTasks
+            .where(
+              (t) => !(t is Map &&
+                  deletedSet.contains(
+                    TaskSelectionHelper.taskIdOf(Map<String, dynamic>.from(t)),
+                  )),
+            )
+            .toList();
+      });
+      unawaited(_refreshData(silent: true));
+    } else {
+      setState(() => _isDeletingSelected = false);
+    }
   }
 
   Future<void> _seedDefaultPhases() async {
@@ -304,7 +392,9 @@ class _TasksTabState extends ConsumerState<TasksTab> {
 
   Future<void> _showManagePhasesSheet() async {
     final l = AppLocalizations.of(context)!;
-    final canEdit = ref.read(authProvider).currentUser?.role.canEdit ?? false;
+    final userRole = ref.read(authProvider).currentUser?.role;
+    final canEdit = userRole?.canEdit ?? false;
+    final canDelete = userRole?.canDelete ?? false;
 
     await AppTheme.showAdaptiveSheet<void>(
       context: context,
@@ -498,11 +588,12 @@ class _TasksTabState extends ConsumerState<TasksTab> {
                                           ),
                                         ),
                                       ),
-                                      IconButton(
-                                        icon: Icon(
-                                          Icons.delete_outline_rounded,
-                                          color: cs.error,
-                                        ),
+                                      if (canDelete)
+                                        IconButton(
+                                          icon: Icon(
+                                            Icons.delete_outline_rounded,
+                                            color: cs.error,
+                                          ),
                                         onPressed: () async {
                                           final ok = await showDialog<bool>(
                                             context: sCtx,
@@ -635,6 +726,7 @@ class _TasksTabState extends ConsumerState<TasksTab> {
     final cs = Theme.of(context).colorScheme;
     final user = ref.watch(authProvider).currentUser;
     final canEdit = user?.role.canEdit ?? false;
+    final canDelete = user?.role.canDelete ?? false;
     final isAdmin = user?.role.isAdmin ?? false;
     final isWide = MediaQuery.sizeOf(context).width >= 640;
 
@@ -673,10 +765,34 @@ class _TasksTabState extends ConsumerState<TasksTab> {
         .map((e) => Map<String, dynamic>.from(e))
         .toList();
 
-    return Scaffold(
+    return CallbackShortcuts(
+      bindings: _isSelectionMode
+          ? {
+              const SingleActivator(LogicalKeyboardKey.escape):
+                  _exitSelectionMode,
+            }
+          : {},
+      child: Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: Column(
         children: [
+          if (_isSelectionMode)
+            TaskSelectionBar(
+              selectedCount: _selectedTaskIds.length,
+              allVisibleSelected: TaskSelectionHelper.areAllVisibleSelected(
+                _selectedTaskIds,
+                filtered,
+              ),
+              isDeleting: _isDeletingSelected,
+              onCancel: _exitSelectionMode,
+              onToggleSelectAll: () => setState(() {
+                TaskSelectionHelper.toggleSelectAllVisible(
+                  _selectedTaskIds,
+                  filtered,
+                );
+              }),
+              onDeleteSelected: _deleteSelectedTasks,
+            ),
           // Header Bar 1: Progress summary + Sync + More + Primary Add Task
           Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 12, 10),
@@ -689,6 +805,7 @@ class _TasksTabState extends ConsumerState<TasksTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (!_isSelectionMode) ...[
                 Row(
                   children: [
                     Expanded(
@@ -718,6 +835,31 @@ class _TasksTabState extends ConsumerState<TasksTab> {
                     ),
                     const SizedBox(width: 12),
                     const SyncStatusPill(),
+                    if (canDelete && filtered.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      if (isWide)
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 44),
+                          ),
+                          onPressed: () => _enterSelectionMode(),
+                          icon: const Icon(
+                            Icons.check_box_outlined,
+                            size: 18,
+                          ),
+                          label: Text(l.selectTasksBtn),
+                        )
+                      else
+                        IconButton(
+                          constraints: const BoxConstraints(
+                            minWidth: 48,
+                            minHeight: 48,
+                          ),
+                          tooltip: l.selectTasksBtn,
+                          icon: const Icon(Icons.check_box_outlined),
+                          onPressed: () => _enterSelectionMode(),
+                        ),
+                    ],
                     if (canEdit && isWide) ...[
                       const SizedBox(width: 8),
                       FilledButton.icon(
@@ -733,7 +875,9 @@ class _TasksTabState extends ConsumerState<TasksTab> {
                       tooltip: l.moreActionsLabel,
                       icon: const Icon(Icons.more_vert_rounded),
                       onSelected: (value) {
-                        if (value == 'toggle_view') {
+                        if (value == 'select') {
+                          _enterSelectionMode();
+                        } else if (value == 'toggle_view') {
                           setState(() => _isBoardView = !_isBoardView);
                         } else if (value == 'phases') {
                           _showManagePhasesSheet();
@@ -754,6 +898,20 @@ class _TasksTabState extends ConsumerState<TasksTab> {
                         }
                       },
                       itemBuilder: (_) => [
+                        if (canDelete && filtered.isNotEmpty)
+                          PopupMenuItem(
+                            value: 'select',
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.check_box_outlined,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 10),
+                                Text(l.selectTasksBtn),
+                              ],
+                            ),
+                          ),
                         PopupMenuItem(
                           value: 'toggle_view',
                           child: Row(
@@ -826,6 +984,7 @@ class _TasksTabState extends ConsumerState<TasksTab> {
                   ],
                 ),
                 const SizedBox(height: 10),
+                ],
                 // Header Bar 2: Search + Flat dropdown + Checklist Status filter
                 Wrap(
                   spacing: 10,
@@ -960,29 +1119,36 @@ class _TasksTabState extends ConsumerState<TasksTab> {
                   : _isBoardView
                   ? KeyedSubtree(
                       key: const ValueKey('board_view'),
-                      child: _buildBoardView(filtered, canEdit, isWide),
+                      child: _buildBoardView(filtered, canEdit, canDelete, isWide),
                     )
                   : KeyedSubtree(
                       key: const ValueKey('checklist_view'),
-                      child: _buildChecklistView(filtered, canEdit, isAdmin),
+                      child: _buildChecklistView(
+                        filtered,
+                        canEdit,
+                        canDelete,
+                        isAdmin,
+                      ),
                     ),
             ),
           ),
         ],
       ),
-      floatingActionButton: (canEdit && !isWide)
+      floatingActionButton: (canEdit && !isWide && !_isSelectionMode)
           ? FloatingActionButton.extended(
               onPressed: () => _openCreateTask(),
               icon: const Icon(Icons.add_rounded),
               label: Text(l.addTaskBtn),
             )
           : null,
+    ),
     );
   }
 
   Widget _buildChecklistView(
     List<Map<String, dynamic>> tasks,
     bool canEdit,
+    bool canDelete,
     bool isAdmin,
   ) {
     final l = AppLocalizations.of(context)!;
@@ -1053,7 +1219,13 @@ class _TasksTabState extends ConsumerState<TasksTab> {
                     ),
                     children: groupTasks
                         .map(
-                          (task) => _buildChecklistTile(task, canEdit, isAdmin),
+                          (task) => _buildChecklistTile(
+                            task,
+                            tasks,
+                            canEdit,
+                            canDelete,
+                            isAdmin,
+                          ),
                         )
                         .toList(),
                   ),
@@ -1068,11 +1240,16 @@ class _TasksTabState extends ConsumerState<TasksTab> {
 
   Widget _buildChecklistTile(
     Map<String, dynamic> task,
+    List<Map<String, dynamic>> visibleTasks,
     bool canEdit,
+    bool canDelete,
     bool isAdmin,
   ) {
     final l = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final taskId = TaskSelectionHelper.taskIdOf(task);
+    final isSelected = _selectedTaskIds.contains(taskId);
     final status = (task['status'] ?? 'todo').toString();
     final isDone = status == 'completed';
     final isInProgress = status == 'in_progress';
@@ -1091,10 +1268,27 @@ class _TasksTabState extends ConsumerState<TasksTab> {
               : '');
 
     return InkWell(
-      onTap: () => _openTaskDetail(task),
+      onTap: _isSelectionMode
+          ? () => _toggleTaskSelection(task, visibleTasks)
+          : () => _openTaskDetail(task),
+      onLongPress: canDelete
+          ? () {
+              if (_isSelectionMode) {
+                _toggleTaskSelection(task, visibleTasks);
+              } else {
+                _enterSelectionMode(task);
+              }
+            }
+          : null,
       child: Container(
         padding: const EdgeInsets.fromLTRB(8, 10, 12, 10),
         decoration: BoxDecoration(
+          color: (_isSelectionMode && isSelected)
+              ? Color.alphaBlend(
+                  cs.primary.withValues(alpha: isDark ? 0.16 : 0.07),
+                  cs.surface,
+                )
+              : null,
           border: Border(
             top: BorderSide(color: AppTheme.outlineColor(context)),
           ),
@@ -1102,25 +1296,35 @@ class _TasksTabState extends ConsumerState<TasksTab> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            IconButton(
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              icon: Icon(
-                isDone
-                    ? Icons.check_circle_rounded
-                    : (isInProgress
-                          ? Icons.timelapse_rounded
-                          : Icons.radio_button_unchecked_rounded),
-                color: TaskViewHelpers.statusColor(context, status),
+            if (_isSelectionMode)
+              SizedBox(
+                width: 48,
+                height: 48,
+                child: Checkbox(
+                  value: isSelected,
+                  onChanged: (_) => _toggleTaskSelection(task, visibleTasks),
+                ),
+              )
+            else
+              IconButton(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                icon: Icon(
+                  isDone
+                      ? Icons.check_circle_rounded
+                      : (isInProgress
+                            ? Icons.timelapse_rounded
+                            : Icons.radio_button_unchecked_rounded),
+                  color: TaskViewHelpers.statusColor(context, status),
+                ),
+                onPressed: canEdit
+                    ? () {
+                        final next = isDone
+                            ? 'todo'
+                            : (isInProgress ? 'completed' : 'in_progress');
+                        _updateTaskStatus(task, next);
+                      }
+                    : null,
               ),
-              onPressed: canEdit
-                  ? () {
-                      final next = isDone
-                          ? 'todo'
-                          : (isInProgress ? 'completed' : 'in_progress');
-                      _updateTaskStatus(task, next);
-                    }
-                  : null,
-            ),
             const SizedBox(width: 4),
             Expanded(
               child: Column(
@@ -1225,6 +1429,7 @@ class _TasksTabState extends ConsumerState<TasksTab> {
   Widget _buildBoardView(
     List<Map<String, dynamic>> tasks,
     bool canEdit,
+    bool canDelete,
     bool isWide,
   ) {
     final l = AppLocalizations.of(context)!;
@@ -1255,8 +1460,10 @@ class _TasksTabState extends ConsumerState<TasksTab> {
               statusKey: statusKey,
               label: label,
               tasks: colTasks,
+              visibleTasks: tasks,
               width: colWidth,
               canEdit: canEdit,
+              canDelete: canDelete,
             );
           },
         );
@@ -1268,8 +1475,10 @@ class _TasksTabState extends ConsumerState<TasksTab> {
     required String statusKey,
     required String label,
     required List<Map<String, dynamic>> tasks,
+    required List<Map<String, dynamic>> visibleTasks,
     required double width,
     required bool canEdit,
+    required bool canDelete,
   }) {
     final l = AppLocalizations.of(context)!;
     final accent = TaskViewHelpers.statusColor(context, statusKey);
@@ -1338,8 +1547,14 @@ class _TasksTabState extends ConsumerState<TasksTab> {
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (context, idx) {
                     final task = tasks[idx];
-                    final card = _buildBoardCard(task, statusKey, canEdit);
-                    if (!canEdit) return card;
+                    final card = _buildBoardCard(
+                      task,
+                      visibleTasks,
+                      statusKey,
+                      canEdit,
+                      canDelete,
+                    );
+                    if (!canEdit || _isSelectionMode) return card;
                     final feedback = Material(
                       elevation: 6,
                       borderRadius: BorderRadius.circular(12),
@@ -1371,23 +1586,50 @@ class _TasksTabState extends ConsumerState<TasksTab> {
 
   Widget _buildBoardCard(
     Map<String, dynamic> task,
+    List<Map<String, dynamic>> visibleTasks,
     String statusKey,
     bool canEdit,
+    bool canDelete,
   ) {
     final l = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
     final title = (task['title'] ?? l.untitled).toString();
     final location = TaskViewHelpers.locationLabel(context, task);
+    final taskId = TaskSelectionHelper.taskIdOf(task);
+    final isSelected = _selectedTaskIds.contains(taskId);
 
     return AppCard(
       padding: const EdgeInsets.all(12),
-      onTap: () => _openTaskDetail(task),
+      selected: _isSelectionMode && isSelected,
+      onTap: _isSelectionMode
+          ? () => _toggleTaskSelection(task, visibleTasks)
+          : () => _openTaskDetail(task),
+      onLongPress: canDelete
+          ? () {
+              if (_isSelectionMode) {
+                _toggleTaskSelection(task, visibleTasks);
+              } else {
+                _enterSelectionMode(task);
+              }
+            }
+          : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (_isSelectionMode) ...[
+                SizedBox(
+                  width: 32,
+                  height: 32,
+                  child: Checkbox(
+                    value: isSelected,
+                    onChanged: (_) => _toggleTaskSelection(task, visibleTasks),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
               Expanded(
                 child: Text(
                   title,
@@ -1413,7 +1655,7 @@ class _TasksTabState extends ConsumerState<TasksTab> {
           ),
           const SizedBox(height: 4),
           TaskDependencyBadge(task: task, allTasks: _projectTasks),
-          if (canEdit) ...[
+          if (canEdit && !_isSelectionMode) ...[
             const SizedBox(height: 8),
             Wrap(
               spacing: 6,

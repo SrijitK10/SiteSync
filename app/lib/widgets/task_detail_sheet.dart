@@ -16,6 +16,7 @@ import 'task_dependency_badge.dart';
 import 'task_form_sheet.dart';
 import 'task_material_workflow.dart';
 import 'task_reminders_sheet.dart';
+import 'task_selection_bar.dart';
 
 /// Shared task formatting utilities across list, board, detail, and calendar views.
 class TaskViewHelpers {
@@ -461,45 +462,13 @@ class _TaskDetailSheetState extends ConsumerState<TaskDetailSheet> {
   }
 
   Future<void> _confirmDelete() async {
-    final l = AppLocalizations.of(context)!;
-    final cs = Theme.of(context).colorScheme;
-    final title = (_task['title'] ?? l.untitled).toString();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l.deleteTask),
-        content: Text(l.deleteTaskConfirmMsg(title)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(l.cancel),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: cs.error),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l.delete),
-          ),
-        ],
-      ),
+    final deleted = await TaskSelectionHelper.confirmAndDeleteTasks(
+      context,
+      selectedTasks: [_task],
     );
-    if (confirmed != true || !mounted) return;
-
-    try {
-      await apiClient.delete('/tasks/$_taskId');
-      if (!kIsWeb) {
-        await TaskAttachmentsWidget.deleteLocalFiles(_taskId);
-      }
-      if (!mounted) return;
-      final messenger = ScaffoldMessenger.of(context);
+    if (deleted && mounted) {
       Navigator.pop(context);
       widget.onUpdated?.call();
-      messenger.showSnackBar(SnackBar(content: Text(l.taskDeletedSuccess)));
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(extractErrorMessage(e))));
-      }
     }
   }
 
@@ -509,6 +478,7 @@ class _TaskDetailSheetState extends ConsumerState<TaskDetailSheet> {
     final cs = Theme.of(context).colorScheme;
     final user = ref.watch(authProvider).currentUser;
     final canEdit = user?.role.canEdit ?? false;
+    final canDelete = user?.role.canDelete ?? false;
     final isAdmin = user?.role.isAdmin ?? false;
 
     final effectiveProjectName = TaskViewHelpers.resolveProjectName(
@@ -640,20 +610,21 @@ class _TaskDetailSheetState extends ConsumerState<TaskDetailSheet> {
                           ],
                         ),
                       ),
-                    PopupMenuItem(
-                      value: 'delete',
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.delete_outline_rounded,
-                            size: 18,
-                            color: cs.error,
-                          ),
-                          const SizedBox(width: 10),
-                          Text(l.delete, style: TextStyle(color: cs.error)),
-                        ],
+                    if (canDelete)
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.delete_outline_rounded,
+                              size: 18,
+                              color: cs.error,
+                            ),
+                            const SizedBox(width: 10),
+                            Text(l.delete, style: TextStyle(color: cs.error)),
+                          ],
+                        ),
                       ),
-                    ),
                   ],
                 ),
               IconButton(
@@ -664,6 +635,35 @@ class _TaskDetailSheetState extends ConsumerState<TaskDetailSheet> {
               ),
             ],
           ),
+
+          if (canEdit) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 44),
+                  ),
+                  onPressed: _openEditSheet,
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: Text(l.editTaskTitle),
+                ),
+                if (canDelete)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 44),
+                      foregroundColor: cs.error,
+                      side: BorderSide(color: cs.error.withValues(alpha: 0.45)),
+                    ),
+                    onPressed: _confirmDelete,
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                    label: Text(l.deleteTask),
+                  ),
+              ],
+            ),
+          ],
 
           if (description.isNotEmpty) ...[
             const SizedBox(height: 12),
@@ -742,7 +742,7 @@ class _TaskDetailSheetState extends ConsumerState<TaskDetailSheet> {
                         ),
                       ),
                     ),
-                    if (canEdit)
+                    if (isAdmin)
                       TextButton(
                         onPressed: _editAssignees,
                         child: Text(l.editBtn),

@@ -2064,4 +2064,55 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get desktopOtpHint =>
       'Opens a secure browser tab to verify your mobile number with an SMS code.';
+
+  @override
+  String get selectTasksBtn => 'Select';
+
+  @override
+  String selectedTasksCount(int count) {
+    return '$count selected';
+  }
+
+  @override
+  String deleteSelectedTasksBtn(int count) {
+    return 'Delete ($count)';
+  }
+
+  @override
+  String deleteSelectedTasksTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Tasks',
+      one: 'Task',
+    );
+    return 'Delete $count $_temp0?';
+  }
+
+  @override
+  String deleteSelectedTasksConfirmMsg(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'tasks',
+      one: 'task',
+    );
+    return 'Permanently delete $count selected $_temp0? This cannot be undone.';
+  }
+
+  @override
+  String tasksDeletedSuccess(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'tasks',
+      one: 'task',
+    );
+    return '$count $_temp0 deleted.';
+  }
+
+  @override
+  String andMoreTasksCount(int count) {
+    return '...and $count more';
+  }
 }

@@ -3813,6 +3813,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Opens a secure browser tab to verify your mobile number with an SMS code.'**
   String get desktopOtpHint;
+
+  /// No description provided for @selectTasksBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Select'**
+  String get selectTasksBtn;
+
+  /// No description provided for @selectedTasksCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} selected'**
+  String selectedTasksCount(int count);
+
+  /// No description provided for @deleteSelectedTasksBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete ({count})'**
+  String deleteSelectedTasksBtn(int count);
+
+  /// No description provided for @deleteSelectedTasksTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {count} {count, plural, =1{Task} other{Tasks}}?'**
+  String deleteSelectedTasksTitle(int count);
+
+  /// No description provided for @deleteSelectedTasksConfirmMsg.
+  ///
+  /// In en, this message translates to:
+  /// **'Permanently delete {count} selected {count, plural, =1{task} other{tasks}}? This cannot be undone.'**
+  String deleteSelectedTasksConfirmMsg(int count);
+
+  /// No description provided for @tasksDeletedSuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} {count, plural, =1{task} other{tasks}} deleted.'**
+  String tasksDeletedSuccess(int count);
+
+  /// No description provided for @andMoreTasksCount.
+  ///
+  /// In en, this message translates to:
+  /// **'...and {count} more'**
+  String andMoreTasksCount(int count);
 }
 
 class _AppLocalizationsDelegate

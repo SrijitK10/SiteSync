@@ -10,6 +10,7 @@ class AppCard extends StatefulWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final Color? color;
   final Color? borderColor;
   final double radius;
@@ -22,6 +23,7 @@ class AppCard extends StatefulWidget {
     required this.child,
     this.padding = const EdgeInsets.all(16),
     this.onTap,
+    this.onLongPress,
     this.color,
     this.borderColor,
     this.radius = 12,
@@ -38,7 +40,7 @@ class _AppCardState extends State<AppCard> {
   bool _hovered = false;
   bool _focused = false;
 
-  bool get _isInteractive => widget.onTap != null;
+  bool get _isInteractive => widget.onTap != null || widget.onLongPress != null;
 
   @override
   Widget build(BuildContext context) {
@@ -138,6 +140,7 @@ class _AppCardState extends State<AppCard> {
           child: _isInteractive
               ? InkWell(
                   onTap: widget.onTap,
+                  onLongPress: widget.onLongPress,
                   onFocusChange: (f) => setState(() => _focused = f),
                   borderRadius: borderRadius,
                   hoverColor: Colors.transparent,

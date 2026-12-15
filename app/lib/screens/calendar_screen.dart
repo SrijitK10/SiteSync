@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:table_calendar/table_calendar.dart';
@@ -14,6 +15,7 @@ import '../widgets/app_card.dart';
 import '../widgets/task_attachments_widget.dart';
 import '../widgets/task_dependency_badge.dart';
 import '../widgets/task_detail_sheet.dart';
+import '../widgets/task_selection_bar.dart';
 
 /// Schedule tab filtering tasks accurately by `due_date` and opening [TaskDetailSheet].
 class CalendarScreen extends ConsumerStatefulWidget {
@@ -31,6 +33,10 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
   String? _loadError;
   DateTime _focusedDay = DateTime.now();
   DateTime _selectedDay = DateTime.now();
+  bool _isSelectionMode = false;
+  bool _isDeletingSelected = false;
+  final Set<String> _selectedTaskIds = {};
+  String? _selectionAnchorId;
 
   @override
   void initState() {
@@ -56,6 +62,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
           .toList();
       setState(() {
         _tasks = list;
+        final validIds = list
+            .map(TaskSelectionHelper.taskIdOf)
+            .where((id) => id.isNotEmpty)
+            .toSet();
+        _selectedTaskIds.removeWhere((id) => !validIds.contains(id));
         _isLoading = false;
       });
     } catch (e) {
@@ -149,11 +160,82 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     );
   }
 
+  void _enterSelectionMode([Map<String, dynamic>? initialTask]) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _isSelectionMode = true;
+      if (initialTask != null) {
+        final id = TaskSelectionHelper.taskIdOf(initialTask);
+        if (id.isNotEmpty) {
+          _selectedTaskIds.add(id);
+          _selectionAnchorId = id;
+        }
+      }
+    });
+  }
+
+  void _exitSelectionMode() {
+    if (_isDeletingSelected) return;
+    setState(() {
+      _isSelectionMode = false;
+      _selectedTaskIds.clear();
+      _selectionAnchorId = null;
+    });
+  }
+
+  void _toggleTaskSelection(
+    Map<String, dynamic> task,
+    List<Map<String, dynamic>> visibleTasks,
+  ) {
+    final id = TaskSelectionHelper.taskIdOf(task);
+    if (id.isEmpty) return;
+    setState(() {
+      _selectionAnchorId = TaskSelectionHelper.toggleSelection(
+        selectedIds: _selectedTaskIds,
+        taskId: id,
+        visibleTasks: visibleTasks,
+        anchorTaskId: _selectionAnchorId,
+      );
+    });
+  }
+
+  Future<void> _deleteSelectedTasks() async {
+    if (_isDeletingSelected || _selectedTaskIds.isEmpty) return;
+    final selectedTasks = _tasks
+        .where((t) => _selectedTaskIds.contains(TaskSelectionHelper.taskIdOf(t)))
+        .toList();
+    if (selectedTasks.isEmpty) return;
+
+    setState(() => _isDeletingSelected = true);
+    final deleted = await TaskSelectionHelper.confirmAndDeleteTasks(
+      context,
+      selectedTasks: selectedTasks,
+    );
+    if (!mounted) return;
+    if (deleted) {
+      final deletedSet = selectedTasks.map(TaskSelectionHelper.taskIdOf).toSet();
+      setState(() {
+        _isDeletingSelected = false;
+        _isSelectionMode = false;
+        _selectedTaskIds.clear();
+        _selectionAnchorId = null;
+        _tasks = _tasks
+            .where((t) => !deletedSet.contains(TaskSelectionHelper.taskIdOf(t)))
+            .toList();
+      });
+      unawaited(_fetchTasks(silent: true));
+    } else {
+      setState(() => _isDeletingSelected = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
-    final canEdit = ref.watch(authProvider).currentUser?.role.canEdit ?? false;
+    final userRole = ref.watch(authProvider).currentUser?.role;
+    final canEdit = userRole?.canEdit ?? false;
+    final canDelete = userRole?.canDelete ?? false;
     final isWide = MediaQuery.sizeOf(context).width >= 760;
 
     if (_isLoading) {
@@ -225,7 +307,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                     child: SmoothTabSwitcher(
                       child: KeyedSubtree(
                         key: ValueKey(_dateOnly(_selectedDay)),
-                        child: _buildDaySchedule(canEdit),
+                        child: _buildDaySchedule(canEdit, canDelete),
                       ),
                     ),
                   ),
@@ -248,7 +330,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
             child: _buildCalendar(cs),
           ),
           const SizedBox(height: 16),
-          _buildDaySchedule(canEdit, shrinkWrap: true),
+          _buildDaySchedule(canEdit, canDelete, shrinkWrap: true),
         ],
       ),
     );
@@ -294,19 +376,53 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     );
   }
 
-  Widget _buildDaySchedule(bool canEdit, {bool shrinkWrap = false}) {
+  Widget _buildDaySchedule(
+    bool canEdit,
+    bool canDelete, {
+    bool shrinkWrap = false,
+  }) {
     final l = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
     final dateStr = DateFormat('dd MMM yyyy').format(_selectedDay);
     final dayTasks = _getTasksForDay(_selectedDay);
     final isToday = isSameDay(_selectedDay, DateTime.now());
     final overdue = isToday ? _getOverdueTasks() : <Map<String, dynamic>>[];
+    final visibleTasks = [...overdue, ...dayTasks];
 
-    final content = ListView(
+    final content = CallbackShortcuts(
+      bindings: _isSelectionMode
+          ? {
+              const SingleActivator(LogicalKeyboardKey.escape):
+                  _exitSelectionMode,
+            }
+          : {},
+      child: ListView(
       shrinkWrap: shrinkWrap,
       physics: shrinkWrap ? const NeverScrollableScrollPhysics() : null,
       padding: EdgeInsets.all(shrinkWrap ? 0 : 16),
       children: [
+        if (_isSelectionMode) ...[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: TaskSelectionBar(
+              selectedCount: _selectedTaskIds.length,
+              allVisibleSelected: TaskSelectionHelper.areAllVisibleSelected(
+                _selectedTaskIds,
+                visibleTasks,
+              ),
+              isDeleting: _isDeletingSelected,
+              onCancel: _exitSelectionMode,
+              onToggleSelectAll: () => setState(() {
+                TaskSelectionHelper.toggleSelectAllVisible(
+                  _selectedTaskIds,
+                  visibleTasks,
+                );
+              }),
+              onDeleteSelected: _deleteSelectedTasks,
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         if (overdue.isNotEmpty) ...[
           Row(
             children: [
@@ -331,16 +447,35 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
           ...overdue.map(
             (t) => Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: _buildTaskTile(t, canEdit, isOverdue: true),
+              child: _buildTaskTile(
+                t,
+                visibleTasks,
+                canEdit,
+                canDelete,
+                isOverdue: true,
+              ),
             ),
           ),
           const SizedBox(height: 12),
         ],
-        Text(
-          l.tasksForSelectedDay(dateStr),
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                l.tasksForSelectedDay(dateStr),
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            if (canDelete && visibleTasks.isNotEmpty && !_isSelectionMode)
+              TextButton.icon(
+                style: TextButton.styleFrom(minimumSize: const Size(0, 44)),
+                onPressed: () => _enterSelectionMode(),
+                icon: const Icon(Icons.check_box_outlined, size: 18),
+                label: Text(l.selectTasksBtn),
+              ),
+          ],
         ),
         const SizedBox(height: 10),
         if (dayTasks.isEmpty)
@@ -365,10 +500,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
           ...dayTasks.map(
             (t) => Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: _buildTaskTile(t, canEdit),
+              child: _buildTaskTile(t, visibleTasks, canEdit, canDelete),
             ),
           ),
       ],
+    ),
     );
 
     return content;
@@ -376,42 +512,77 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
 
   Widget _buildTaskTile(
     Map<String, dynamic> task,
-    bool canEdit, {
+    List<Map<String, dynamic>> visibleTasks,
+    bool canEdit,
+    bool canDelete, {
     bool isOverdue = false,
   }) {
     final l = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final taskId = TaskSelectionHelper.taskIdOf(task);
+    final isSelected = _selectedTaskIds.contains(taskId);
     final status = (task['status'] ?? 'todo').toString();
     final isDone = status == 'completed';
     final title = (task['title'] ?? l.untitled).toString();
     final location = TaskViewHelpers.locationLabel(context, task);
 
     return Material(
-      color: cs.surface,
+      color: (_isSelectionMode && isSelected)
+          ? Color.alphaBlend(
+              cs.primary.withValues(alpha: isDark ? 0.16 : 0.07),
+              cs.surface,
+            )
+          : cs.surface,
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
-        onTap: () => _openTaskDetail(task),
+        onTap: _isSelectionMode
+            ? () => _toggleTaskSelection(task, visibleTasks)
+            : () => _openTaskDetail(task),
+        onLongPress: canDelete
+            ? () {
+                if (_isSelectionMode) {
+                  _toggleTaskSelection(task, visibleTasks);
+                } else {
+                  _enterSelectionMode(task);
+                }
+              }
+            : null,
         borderRadius: BorderRadius.circular(10),
         child: Container(
           padding: const EdgeInsets.fromLTRB(6, 10, 12, 10),
           decoration: AppTheme.cardDecoration(
             context,
             radius: 10,
-            borderColor: isOverdue ? AppTheme.statusDanger(context) : null,
+            color: Colors.transparent,
+            borderColor: (_isSelectionMode && isSelected)
+                ? cs.primary.withValues(alpha: 0.85)
+                : (isOverdue ? AppTheme.statusDanger(context) : null),
+            borderWidth: (_isSelectionMode && isSelected) ? 1.5 : 1.0,
           ),
           child: Row(
             children: [
-              IconButton(
-                constraints:
-                    const BoxConstraints(minWidth: 48, minHeight: 48),
-                icon: Icon(
-                  isDone
-                      ? Icons.check_circle_rounded
-                      : Icons.radio_button_unchecked_rounded,
-                  color: TaskViewHelpers.statusColor(context, status),
+              if (_isSelectionMode)
+                SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: Checkbox(
+                    value: isSelected,
+                    onChanged: (_) => _toggleTaskSelection(task, visibleTasks),
+                  ),
+                )
+              else
+                IconButton(
+                  constraints:
+                      const BoxConstraints(minWidth: 48, minHeight: 48),
+                  icon: Icon(
+                    isDone
+                        ? Icons.check_circle_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    color: TaskViewHelpers.statusColor(context, status),
+                  ),
+                  onPressed: canEdit ? () => _toggleTaskStatus(task) : null,
                 ),
-                onPressed: canEdit ? () => _toggleTaskStatus(task) : null,
-              ),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

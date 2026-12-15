@@ -195,6 +195,22 @@ export class TasksService {
     return { hasAssigneeUpdate: true, assignedTo, assignedUserIds };
   }
 
+  private isAdminRole(userRole?: string): boolean {
+    return userRole === 'admin' || userRole === 'super_admin';
+  }
+
+  private hasSameAssignees(existing: any, nextIds: string[]): boolean {
+    const existingSet = new Set(this.collectTaskAssigneeIds(existing));
+    const nextSet = new Set(
+      (nextIds || []).map(id => String(id || '').trim()).filter(Boolean),
+    );
+    if (existingSet.size !== nextSet.size) return false;
+    for (const id of existingSet) {
+      if (!nextSet.has(id)) return false;
+    }
+    return true;
+  }
+
   private collectTaskAssigneeIds(task: any): string[] {
     const ids = new Set<string>();
     if (task?.assigned_to) {
@@ -312,7 +328,7 @@ export class TasksService {
     return targets;
   }
 
-  async create(createTaskDto: any, userId?: string): Promise<Task> {
+  async create(createTaskDto: any, userId?: string, userRole?: string): Promise<Task> {
     const syncId = createTaskDto.client_sync_id || createTaskDto.clientSyncId;
     if (syncId) {
       const existing = await this.tasksRepository.findOne({ client_sync_id: syncId }).exec();
@@ -325,8 +341,17 @@ export class TasksService {
     const projectId = createTaskDto.projectId || createTaskDto.project?.id;
     const flatId = createTaskDto.flatId || createTaskDto.flat?.id || null;
 
-    // Resolve assigned user(s)
-    const { assignedTo, assignedUserIds } = this.resolveAssigneesFromDto(createTaskDto);
+    // Resolve assigned user(s) — only admin and super_admin may assign users
+    const resolvedAssignees = this.resolveAssigneesFromDto(createTaskDto);
+    if (
+      userRole &&
+      !this.isAdminRole(userRole) &&
+      (resolvedAssignees.assignedTo || resolvedAssignees.assignedUserIds.length > 0)
+    ) {
+      throw new ForbiddenException('Only admins and super admins can assign users to tasks');
+    }
+    const assignedTo = this.isAdminRole(userRole) || !userRole ? resolvedAssignees.assignedTo : null;
+    const assignedUserIds = this.isAdminRole(userRole) || !userRole ? resolvedAssignees.assignedUserIds : [];
 
     const milestoneId = createTaskDto.milestoneId || createTaskDto.milestone_id || null;
     const milestoneName = createTaskDto.milestoneName || createTaskDto.milestone_name || null;
@@ -605,7 +630,20 @@ export class TasksService {
     }
 
     const assigneeResolution = this.resolveAssigneesFromDto(safeDto);
-    if (assigneeResolution.hasAssigneeUpdate) {
+    const canModifyAssignees = !userRole || this.isAdminRole(userRole);
+    if (!canModifyAssignees && assigneeResolution.hasAssigneeUpdate) {
+      if (!this.hasSameAssignees(existing, assigneeResolution.assignedUserIds)) {
+        throw new ForbiddenException('Only admins and super admins can assign users to tasks');
+      }
+      assigneeResolution.hasAssigneeUpdate = false;
+      delete updateFields.assigned_to;
+      delete updateFields.assigned_user_ids;
+      delete updateFields.assignedUserIds;
+      delete updateFields.assignedUsers;
+      delete updateFields.userId;
+      delete updateFields.assignedTo;
+      delete updateFields.assignee;
+    } else if (assigneeResolution.hasAssigneeUpdate) {
       updateFields.assigned_to = assigneeResolution.assignedTo;
       updateFields.assigned_user_ids = assigneeResolution.assignedUserIds;
       delete updateFields.assignedUserIds;
@@ -796,6 +834,49 @@ export class TasksService {
   async remove(id: string): Promise<void> {
     const result = await this.tasksRepository.findOneAndDelete(buildIdFilter(id)).exec();
     if (!result) throw new NotFoundException('Task not found');
+    const deletedId = (result as any).id || (result as any)._id?.toString();
+    const attachmentTaskIds = Array.from(new Set([id, deletedId].filter(Boolean)));
+    if (attachmentTaskIds.length > 0) {
+      await this.attachmentsRepository.deleteMany({ task_id: { $in: attachmentTaskIds } }).exec();
+    }
+  }
+
+  async batchRemove(taskIds: string[]): Promise<{ deletedCount: number }> {
+    const cleanIds = Array.from(
+      new Set(
+        (Array.isArray(taskIds) ? taskIds : [])
+          .map(id => String(id || '').trim())
+          .filter(Boolean),
+      ),
+    );
+    if (!cleanIds.length) {
+      return { deletedCount: 0 };
+    }
+
+    const existingTasks = await this.tasksRepository
+      .find(buildIdsFilter(cleanIds))
+      .select('id _id')
+      .lean()
+      .exec();
+
+    const attachmentTaskIds = Array.from(
+      new Set(
+        existingTasks
+          .flatMap((t: any) => [
+            t.id ? String(t.id) : '',
+            t._id ? String(t._id) : '',
+          ])
+          .filter(Boolean)
+          .concat(cleanIds),
+      ),
+    );
+
+    const res = await this.tasksRepository.deleteMany(buildIdsFilter(cleanIds)).exec();
+    if (attachmentTaskIds.length > 0) {
+      await this.attachmentsRepository.deleteMany({ task_id: { $in: attachmentTaskIds } }).exec();
+    }
+
+    return { deletedCount: res?.deletedCount ?? 0 };
   }
 
   // ── Subtasks Management ──
@@ -958,9 +1039,10 @@ export class TasksService {
     return populated;
   }
 
-  async batchCreateTasks(tasksDto: any[], userId?: string): Promise<Task[]> {
+  async batchCreateTasks(tasksDto: any[], userId?: string, userRole?: string): Promise<Task[]> {
     if (!tasksDto || !tasksDto.length) return [];
 
+    const canAssign = !userRole || this.isAdminRole(userRole);
     const newDocs: any[] = [];
     for (const item of tasksDto) {
       const taskId = randomUUID();
@@ -974,7 +1056,12 @@ export class TasksService {
         completed_at: null,
       }));
 
-      const { assignedTo, assignedUserIds } = this.resolveAssigneesFromDto(item);
+      const resolved = this.resolveAssigneesFromDto(item);
+      if (!canAssign && (resolved.assignedTo || resolved.assignedUserIds.length > 0)) {
+        throw new ForbiddenException('Only admins and super admins can assign users to tasks');
+      }
+      const assignedTo = canAssign ? resolved.assignedTo : null;
+      const assignedUserIds = canAssign ? resolved.assignedUserIds : [];
 
       newDocs.push({
         id: taskId,

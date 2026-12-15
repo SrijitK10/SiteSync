@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { ForbiddenException } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { TasksService } from './tasks.service';
 import { Task, TaskStatus } from './entities/task.entity';
@@ -332,6 +333,132 @@ describe('TasksService', () => {
 
       await service.update('task-100', { status: 'in_progress' }, 'admin-1', 'admin');
       expect(mockNotificationsService.sendTaskAssignmentNotification).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('batchRemove', () => {
+    it('deletes matching tasks and their attachments', async () => {
+      mockTasksRepo.find.mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue([
+              { id: 't1', _id: 'mongo-1' },
+              { id: 't2', _id: 'mongo-2' },
+            ]),
+          }),
+        }),
+      });
+      mockTasksRepo.deleteMany = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ deletedCount: 2 }),
+      });
+      mockAttachmentsRepo.deleteMany = jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ deletedCount: 3 }),
+      });
+
+      const res = await service.batchRemove(['t1', 't2', 't1']);
+
+      expect(res).toEqual({ deletedCount: 2 });
+      expect(mockTasksRepo.deleteMany).toHaveBeenCalledTimes(1);
+      expect(mockAttachmentsRepo.deleteMany).toHaveBeenCalledWith({
+        task_id: { $in: ['t1', 'mongo-1', 't2', 'mongo-2'] },
+      });
+    });
+
+    it('returns deletedCount 0 for empty input', async () => {
+      mockTasksRepo.deleteMany = jest.fn();
+      const res = await service.batchRemove([]);
+      expect(res).toEqual({ deletedCount: 0 });
+      expect(mockTasksRepo.deleteMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('admin-only task assignment enforcement', () => {
+    it('rejects site_manager creating a task with assignees', async () => {
+      mockTasksRepo.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+
+      await expect(
+        service.create(
+          {
+            title: 'Assign check',
+            projectId: 'proj-1',
+            assignedUserIds: ['user-2'],
+          },
+          'mgr-1',
+          'site_manager',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('allows site_manager creating a task without assignees', async () => {
+      mockTasksRepo.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+
+      const res = await service.create(
+        {
+          title: 'Unassigned field task',
+          projectId: 'proj-1',
+          assignedUserIds: [],
+          assignedTo: null,
+        },
+        'mgr-1',
+        'site_manager',
+      );
+      expect(res.title).toBe('Unassigned field task');
+    });
+
+    it('rejects site_manager changing task assignees on update', async () => {
+      const existingTask = {
+        id: 'task-55',
+        title: 'Plastering',
+        project_id: 'proj-1',
+        assigned_to: 'user-2',
+        assigned_user_ids: ['user-2'],
+      };
+      mockTasksRepo.findOne.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(existingTask),
+        }),
+      });
+
+      await expect(
+        service.update(
+          'task-55',
+          { assignedUserIds: ['user-2', 'user-3'] },
+          'mgr-1',
+          'site_manager',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('allows site_manager updating status while keeping existing assignees unchanged', async () => {
+      const existingTask = {
+        id: 'task-55',
+        title: 'Plastering',
+        project_id: 'proj-1',
+        assigned_to: 'user-2',
+        assigned_user_ids: ['user-2'],
+      };
+      mockTasksRepo.findOne.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(existingTask),
+        }),
+      });
+      mockTasksRepo.findOneAndUpdate.mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue({ ...existingTask, status: 'completed' }),
+        }),
+      });
+
+      const updated = await service.update(
+        'task-55',
+        { status: 'completed', assignedUserIds: ['user-2'] },
+        'mgr-1',
+        'site_manager',
+      );
+      expect(updated.status).toBe('completed');
     });
   });
 });

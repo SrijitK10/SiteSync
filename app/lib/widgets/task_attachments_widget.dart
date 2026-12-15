@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:cloudinary_public/cloudinary_public.dart';
@@ -11,12 +12,13 @@ import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:dio/dio.dart';
 import '../l10n/app_localizations.dart';
+import '../state/auth_provider.dart';
 import '../theme/app_theme.dart';
 import '../services/browser_file_opener.dart';
 import '../services/api_client.dart';
 import 'photo_upload_sheet.dart';
 
-class TaskAttachmentsWidget extends StatefulWidget {
+class TaskAttachmentsWidget extends ConsumerStatefulWidget {
   final String taskId;
   final bool canEdit;
   final bool excludeStagedPhotos;
@@ -60,10 +62,11 @@ class TaskAttachmentsWidget extends StatefulWidget {
   }
 
   @override
-  State<TaskAttachmentsWidget> createState() => _TaskAttachmentsWidgetState();
+  ConsumerState<TaskAttachmentsWidget> createState() =>
+      _TaskAttachmentsWidgetState();
 }
 
-class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
+class _TaskAttachmentsWidgetState extends ConsumerState<TaskAttachmentsWidget> {
   static const MethodChannel _androidFileOpenerChannel = MethodChannel(
     'com.sitesync.app/file_opener',
   );
@@ -1012,37 +1015,43 @@ class _TaskAttachmentsWidgetState extends State<TaskAttachmentsWidget> {
                               _deleteAttachment(att);
                             }
                           },
-                          itemBuilder: (ctx) => [
-                            PopupMenuItem(
-                              value: 'rename',
-                              child: Row(
-                                children: [
-                                  const Icon(Icons.edit_outlined, size: 18),
-                                  const SizedBox(width: 10),
-                                  Text(l.renameBtn),
-                                ],
+                          itemBuilder: (ctx) {
+                            final canDelete =
+                                ref.read(authProvider).currentUser?.role.canDelete ??
+                                false;
+                            return [
+                              PopupMenuItem(
+                                value: 'rename',
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.edit_outlined, size: 18),
+                                    const SizedBox(width: 10),
+                                    Text(l.renameBtn),
+                                  ],
+                                ),
                               ),
-                            ),
-                            PopupMenuItem(
-                              value: 'delete',
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.delete_outline_rounded,
-                                    size: 18,
-                                    color: Theme.of(ctx).colorScheme.error,
+                              if (canDelete)
+                                PopupMenuItem(
+                                  value: 'delete',
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 18,
+                                        color: Theme.of(ctx).colorScheme.error,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Text(
+                                        l.delete,
+                                        style: TextStyle(
+                                          color: Theme.of(ctx).colorScheme.error,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  const SizedBox(width: 10),
-                                  Text(
-                                    l.delete,
-                                    style: TextStyle(
-                                      color: Theme.of(ctx).colorScheme.error,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+                                ),
+                            ];
+                          },
                         ),
                     ],
                   ),

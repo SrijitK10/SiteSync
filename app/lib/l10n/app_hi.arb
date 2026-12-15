@@ -654,5 +654,12 @@
   "browserOtpWaitingTitle": "अपने ब्राउज़र में OTP सत्यापन पूरा करें",
   "browserOtpWaitingSubtitle": "हमने +91 {phone} के लिए एक सत्यापन पेज खोला है। आगे बढ़ने के लिए वहाँ 6-अंकीय SMS कोड दर्ज करें।",
   "openBrowserAgain": "ब्राउज़र फिर से खोलें",
-  "desktopOtpHint": "SMS कोड से आपका मोबाइल नंबर सत्यापित करने के लिए एक सुरक्षित ब्राउज़र टैब खुलेगा।"
+  "desktopOtpHint": "SMS कोड से आपका मोबाइल नंबर सत्यापित करने के लिए एक सुरक्षित ब्राउज़र टैब खुलेगा।",
+  "selectTasksBtn": "चुनें",
+  "selectedTasksCount": "{count} चुने गए",
+  "deleteSelectedTasksBtn": "हटाएँ ({count})",
+  "deleteSelectedTasksTitle": "{count} {count, plural, =1{कार्य} other{कार्य}} हटाएँ?",
+  "deleteSelectedTasksConfirmMsg": "चयनित {count} {count, plural, =1{कार्य} other{कार्यों}} को स्थायी रूप से हटाएँ? इसे वापस नहीं लिया जा सकता।",
+  "tasksDeletedSuccess": "{count} {count, plural, =1{कार्य} other{कार्य}} हटाए गए।",
+  "andMoreTasksCount": "...और {count} अन्य"
 }

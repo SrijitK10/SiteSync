@@ -2054,4 +2054,37 @@ class AppLocalizationsBn extends AppLocalizations {
   @override
   String get desktopOtpHint =>
       'SMS কোডের মাধ্যমে আপনার মোবাইল নম্বর যাচাই করতে একটি সুরক্ষিত ব্রাউজার ট্যাব খুলবে।';
+
+  @override
+  String get selectTasksBtn => 'বেছে নিন';
+
+  @override
+  String selectedTasksCount(int count) {
+    return '$countটি বাছাই করা হয়েছে';
+  }
+
+  @override
+  String deleteSelectedTasksBtn(int count) {
+    return 'মুছুন ($count)';
+  }
+
+  @override
+  String deleteSelectedTasksTitle(int count) {
+    return '$countটি কাজ মুছবেন?';
+  }
+
+  @override
+  String deleteSelectedTasksConfirmMsg(int count) {
+    return 'বাছাই করা $countটি কাজ স্থায়ীভাবে মুছে ফেলবেন? এটি আর ফেরানো যাবে না।';
+  }
+
+  @override
+  String tasksDeletedSuccess(int count) {
+    return '$countটি কাজ মুছে ফেলা হয়েছে।';
+  }
+
+  @override
+  String andMoreTasksCount(int count) {
+    return '...এবং আরও $countটি';
+  }
 }

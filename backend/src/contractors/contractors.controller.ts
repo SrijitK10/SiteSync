@@ -22,7 +22,7 @@ export class ContractorsController {
   }
 
   @Delete(':id')
-  @Roles('admin', 'super_admin', 'site_manager')
+  @Roles('admin', 'super_admin')
   remove(@Param('id') id: string) {
     return this.contractorsService.remove(id);
   }

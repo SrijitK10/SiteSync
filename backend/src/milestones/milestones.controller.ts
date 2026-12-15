@@ -52,7 +52,7 @@ export class MilestonesController {
   }
 
   @Delete(':id')
-  @Roles('admin', 'super_admin', 'site_manager')
+  @Roles('admin', 'super_admin')
   remove(@Param('id') id: string) {
     return this.milestonesService.remove(id);
   }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../l10n/app_localizations.dart';
@@ -15,6 +16,7 @@ import '../widgets/audio_read_aloud_button.dart';
 import '../widgets/task_attachments_widget.dart';
 import '../widgets/task_dependency_badge.dart';
 import '../widgets/task_detail_sheet.dart';
+import '../widgets/task_selection_bar.dart';
 
 /// User's assigned tasks across all sites, grouped by Open / Done tabs and
 /// opening [TaskDetailSheet] on tap without N+1 per-card fetches.
@@ -37,6 +39,10 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
   String? _loadError;
   String _selectedProjectFilter = 'all';
   bool _handledInitialTask = false;
+  bool _isSelectionMode = false;
+  bool _isDeletingSelected = false;
+  final Set<String> _selectedTaskIds = {};
+  String? _selectionAnchorId;
 
   @override
   void initState() {
@@ -99,6 +105,11 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
       if (mounted) {
         setState(() {
           _allTasks = rawTasks;
+          final validIds = rawTasks
+              .map(TaskSelectionHelper.taskIdOf)
+              .where((id) => id.isNotEmpty)
+              .toSet();
+          _selectedTaskIds.removeWhere((id) => !validIds.contains(id));
           _projectsById = projectsMap;
           _isLoading = false;
         });
@@ -210,11 +221,82 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
     );
   }
 
+  void _enterSelectionMode([Map<String, dynamic>? initialTask]) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _isSelectionMode = true;
+      if (initialTask != null) {
+        final id = TaskSelectionHelper.taskIdOf(initialTask);
+        if (id.isNotEmpty) {
+          _selectedTaskIds.add(id);
+          _selectionAnchorId = id;
+        }
+      }
+    });
+  }
+
+  void _exitSelectionMode() {
+    if (_isDeletingSelected) return;
+    setState(() {
+      _isSelectionMode = false;
+      _selectedTaskIds.clear();
+      _selectionAnchorId = null;
+    });
+  }
+
+  void _toggleTaskSelection(
+    Map<String, dynamic> task,
+    List<Map<String, dynamic>> visibleTasks,
+  ) {
+    final id = TaskSelectionHelper.taskIdOf(task);
+    if (id.isEmpty) return;
+    setState(() {
+      _selectionAnchorId = TaskSelectionHelper.toggleSelection(
+        selectedIds: _selectedTaskIds,
+        taskId: id,
+        visibleTasks: visibleTasks,
+        anchorTaskId: _selectionAnchorId,
+      );
+    });
+  }
+
+  Future<void> _deleteSelectedTasks() async {
+    if (_isDeletingSelected || _selectedTaskIds.isEmpty) return;
+    final selectedTasks = _allTasks
+        .where((t) => _selectedTaskIds.contains(TaskSelectionHelper.taskIdOf(t)))
+        .toList();
+    if (selectedTasks.isEmpty) return;
+
+    setState(() => _isDeletingSelected = true);
+    final deleted = await TaskSelectionHelper.confirmAndDeleteTasks(
+      context,
+      selectedTasks: selectedTasks,
+    );
+    if (!mounted) return;
+    if (deleted) {
+      final deletedSet = selectedTasks.map(TaskSelectionHelper.taskIdOf).toSet();
+      setState(() {
+        _isDeletingSelected = false;
+        _isSelectionMode = false;
+        _selectedTaskIds.clear();
+        _selectionAnchorId = null;
+        _allTasks = _allTasks
+            .where((t) => !deletedSet.contains(TaskSelectionHelper.taskIdOf(t)))
+            .toList();
+      });
+      unawaited(_loadTasks(silent: true));
+    } else {
+      setState(() => _isDeletingSelected = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
-    final canEdit = ref.watch(authProvider).currentUser?.role.canEdit ?? false;
+    final userRole = ref.watch(authProvider).currentUser?.role;
+    final canEdit = userRole?.canEdit ?? false;
+    final canDelete = userRole?.canDelete ?? false;
     final liveProjects = ref.watch(projectsProvider).asData?.value;
     if (liveProjects != null) {
       for (final p in liveProjects) {
@@ -248,10 +330,47 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
               .where((t) => _projectIdFor(t) == _selectedProjectFilter)
               .toList();
 
-    return Scaffold(
+    final isWide = MediaQuery.sizeOf(context).width >= 640;
+
+    return PopScope(
+      canPop: !_isSelectionMode,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _isSelectionMode) {
+          _exitSelectionMode();
+        }
+      },
+      child: CallbackShortcuts(
+        bindings: _isSelectionMode
+            ? {
+                const SingleActivator(LogicalKeyboardKey.escape):
+                    _exitSelectionMode,
+              }
+            : {},
+        child: Scaffold(
       appBar: AppBar(
         title: Text(l.myTasksTitle),
         actions: [
+          if (canDelete && visibleTasks.isNotEmpty && !_isSelectionMode) ...[
+            if (isWide)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 40),
+                  ),
+                  onPressed: () => _enterSelectionMode(),
+                  icon: const Icon(Icons.check_box_outlined, size: 18),
+                  label: Text(l.selectTasksBtn),
+                ),
+              )
+            else
+              IconButton(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                tooltip: l.selectTasksBtn,
+                icon: const Icon(Icons.check_box_outlined),
+                onPressed: () => _enterSelectionMode(),
+              ),
+          ],
           IconButton(
             tooltip: l.refresh,
             icon: const Icon(Icons.refresh_rounded),
@@ -293,6 +412,24 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
                 constraints: const BoxConstraints(maxWidth: 1080),
                 child: Column(
                   children: [
+                    if (_isSelectionMode)
+                      TaskSelectionBar(
+                        selectedCount: _selectedTaskIds.length,
+                        allVisibleSelected:
+                            TaskSelectionHelper.areAllVisibleSelected(
+                              _selectedTaskIds,
+                              visibleTasks,
+                            ),
+                        isDeleting: _isDeletingSelected,
+                        onCancel: _exitSelectionMode,
+                        onToggleSelectAll: () => setState(() {
+                          TaskSelectionHelper.toggleSelectAllVisible(
+                            _selectedTaskIds,
+                            visibleTasks,
+                          );
+                        }),
+                        onDeleteSelected: _deleteSelectedTasks,
+                      ),
                     if (distinctProjectIds.length > 1)
                       Container(
                         width: double.infinity,
@@ -420,7 +557,9 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
                                                     index: idx,
                                                     child: _buildTaskCard(
                                                       visibleTasks[idx],
+                                                      visibleTasks,
                                                       canEdit,
+                                                      canDelete,
                                                     ),
                                                   ),
                                                 ),
@@ -438,7 +577,9 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
                                       itemBuilder: (context, idx) =>
                                           _buildTaskCard(
                                             visibleTasks[idx],
+                                            visibleTasks,
                                             canEdit,
+                                            canDelete,
                                           ),
                                     );
                                   },
@@ -450,12 +591,21 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
                 ),
               ),
             ),
+    ),
+    ),
     );
   }
 
-  Widget _buildTaskCard(Map<String, dynamic> task, bool canEdit) {
+  Widget _buildTaskCard(
+    Map<String, dynamic> task,
+    List<Map<String, dynamic>> visibleTasks,
+    bool canEdit,
+    bool canDelete,
+  ) {
     final l = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
+    final taskId = TaskSelectionHelper.taskIdOf(task);
+    final isSelected = _selectedTaskIds.contains(taskId);
     final status = (task['status'] ?? 'todo').toString();
     final isDone = status == 'completed';
     final title = (task['title'] ?? l.untitled).toString();
@@ -482,20 +632,42 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
       padding: const EdgeInsets.fromLTRB(10, 12, 14, 12),
       accentBandColor: accent,
       accentBandSide: AppCardAccentSide.left,
-      onTap: () => _openTaskDetail(task),
+      selected: _isSelectionMode && isSelected,
+      onTap: _isSelectionMode
+          ? () => _toggleTaskSelection(task, visibleTasks)
+          : () => _openTaskDetail(task),
+      onLongPress: canDelete
+          ? () {
+              if (_isSelectionMode) {
+                _toggleTaskSelection(task, visibleTasks);
+              } else {
+                _enterSelectionMode(task);
+              }
+            }
+          : null,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          IconButton(
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            icon: Icon(
-              isDone
-                  ? Icons.check_circle_rounded
-                  : Icons.radio_button_unchecked_rounded,
-              color: TaskViewHelpers.statusColor(context, status),
+          if (_isSelectionMode)
+            SizedBox(
+              width: 48,
+              height: 48,
+              child: Checkbox(
+                value: isSelected,
+                onChanged: (_) => _toggleTaskSelection(task, visibleTasks),
+              ),
+            )
+          else
+            IconButton(
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              icon: Icon(
+                isDone
+                    ? Icons.check_circle_rounded
+                    : Icons.radio_button_unchecked_rounded,
+                color: TaskViewHelpers.statusColor(context, status),
+              ),
+              onPressed: canEdit ? () => _toggleTaskStatus(task) : null,
             ),
-            onPressed: canEdit ? () => _toggleTaskStatus(task) : null,
-          ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
