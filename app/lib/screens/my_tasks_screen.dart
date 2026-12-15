@@ -267,10 +267,12 @@ class _MyTasksScreenState extends ConsumerState<MyTasksScreen>
         .toList();
     if (selectedTasks.isEmpty) return;
 
-    setState(() => _isDeletingSelected = true);
     final deleted = await TaskSelectionHelper.confirmAndDeleteTasks(
       context,
       selectedTasks: selectedTasks,
+      onConfirmed: () {
+        if (mounted) setState(() => _isDeletingSelected = true);
+      },
     );
     if (!mounted) return;
     if (deleted) {

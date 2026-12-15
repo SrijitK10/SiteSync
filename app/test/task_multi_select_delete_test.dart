@@ -15,6 +15,7 @@ import 'package:app/screens/my_tasks_screen.dart';
 import 'package:app/screens/tasks_tab.dart';
 import 'package:app/services/api_client.dart';
 import 'package:app/state/auth_provider.dart';
+import 'package:app/state/sync_queue_provider.dart';
 import 'package:app/theme/app_theme.dart';
 import 'package:app/widgets/task_detail_sheet.dart';
 import 'package:app/widgets/task_form_sheet.dart';
@@ -102,13 +103,13 @@ class _TasksTestAdapter implements HttpClientAdapter {
       return _json(tasks);
     }
 
-    if (path.startsWith('/tasks/t1') && options.method == 'GET') {
-      final match = tasks.where((t) => t['id'] == 't1').toList();
-      return _json(match.isNotEmpty ? match.first : tasks.first);
-    }
-
     if (path.startsWith('/tasks/') && path.endsWith('/attachments')) {
       return _json([]);
+    }
+
+    if (path == '/tasks/t1' && options.method == 'GET') {
+      final match = tasks.where((t) => t['id'] == 't1').toList();
+      return _json(match.isNotEmpty ? match.first : tasks.first);
     }
 
     if (path.startsWith('/tasks')) {
@@ -169,6 +170,7 @@ Widget _wrapWithProviders(
           AuthState(isAuthenticated: true, currentUser: user),
         ),
       ),
+      syncQueueStatusProvider.overrideWithValue(const SyncQueueCounts()),
     ],
   );
 
@@ -271,28 +273,52 @@ void main() {
   );
 
   testWidgets(
-    'TasksTab: siteManager and viewer cannot enter selection mode or see delete controls',
+    'TasksTab: siteManager cannot enter selection mode or see delete controls',
     (tester) async {
-      for (final role in [UserRole.siteManager, UserRole.viewer]) {
-        tester.view.physicalSize = const Size(420, 820);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.resetPhysicalSize);
+      tester.view.physicalSize = const Size(420, 820);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
 
-        await tester.pumpWidget(
-          _wrapWithProviders(
-            const TasksTab(projectId: 'p1'),
-            role: role,
-            size: const Size(420, 820),
-          ),
-        );
-        await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        _wrapWithProviders(
+          const TasksTab(projectId: 'p1'),
+          role: UserRole.siteManager,
+          size: const Size(420, 820),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        expect(find.text('Select'), findsNothing);
-        await tester.longPress(find.text('Pour Slab Concrete'));
-        await tester.pumpAndSettle();
+      expect(find.text('Select'), findsNothing);
+      await tester.longPress(find.text('Pour Slab Concrete'));
+      await tester.pumpAndSettle();
 
-        expect(find.text('1 selected'), findsNothing);
-      }
+      expect(find.text('1 selected'), findsNothing);
+      expect(find.byType(Checkbox), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'TasksTab: viewer cannot enter selection mode or see delete controls',
+    (tester) async {
+      tester.view.physicalSize = const Size(420, 820);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await tester.pumpWidget(
+        _wrapWithProviders(
+          const TasksTab(projectId: 'p1'),
+          role: UserRole.viewer,
+          size: const Size(420, 820),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Select'), findsNothing);
+      await tester.longPress(find.text('Pour Slab Concrete'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 selected'), findsNothing);
+      expect(find.byType(Checkbox), findsNothing);
     },
   );
 

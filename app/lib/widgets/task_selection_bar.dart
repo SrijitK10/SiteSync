@@ -80,10 +80,12 @@ class TaskSelectionHelper {
   }
 
   /// Opens a confirmation dialog and deletes [selectedTasks] if confirmed.
+  /// Invokes [onConfirmed] after the user confirms and before the network call.
   /// Returns `true` when deletion succeeded.
   static Future<bool> confirmAndDeleteTasks(
     BuildContext context, {
     required List<Map<String, dynamic>> selectedTasks,
+    VoidCallback? onConfirmed,
   }) async {
     final tasksWithIds = selectedTasks
         .where((t) => taskIdOf(t).isNotEmpty)
@@ -184,6 +186,7 @@ class TaskSelectionHelper {
     );
 
     if (confirmed != true || !context.mounted) return false;
+    onConfirmed?.call();
 
     final ids = tasksWithIds.map(taskIdOf).toList();
     final messenger = ScaffoldMessenger.of(context);
